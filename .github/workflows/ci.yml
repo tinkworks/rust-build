@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check tla
         env:
@@ -88,7 +88,7 @@ jobs:
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
@@ -160,7 +160,7 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust
         env:
@@ -301,7 +301,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_REF: ${{ github.head_ref }}
       # Docs- or web-only PR: the steps below skip and the check stays green.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust --check loom
         env:
@@ -363,7 +363,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust
         env:
@@ -379,7 +379,7 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-hack)" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
@@ -429,7 +429,7 @@ jobs:
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
       - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
       - name: No accidental breaking change
@@ -464,7 +464,7 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust --check release
         env:
@@ -490,7 +490,7 @@ jobs:
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Property and model tests (tear-pbt) run at a fixed seed here, so a PR's result is
@@ -562,7 +562,7 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust
         env:
@@ -586,7 +586,7 @@ jobs:
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Builds the `rb` binary too, for the certificate below.
@@ -636,7 +636,7 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust
         env:
@@ -656,7 +656,7 @@ jobs:
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-llvm-cov cargo-nextest)" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
@@ -681,7 +681,7 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
         run: scripts/ci/verdict.sh plan --check rust
         env:
