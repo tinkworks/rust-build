@@ -109,7 +109,9 @@ jobs:
       # The build matrix has a Windows leg, which ci-setup has no binary for: the pinned version is read here.
       - name: Pinned cargo-cyclonedx
         id: cyclonedx
-        run: echo "list=$(scripts/ci/ci-setup.sh tools install-action cargo-cyclonedx)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-cyclonedx)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       # One-time setup (crates on crates.io, environments), before anything builds: an error for a
       # release, a warning on a dry run (the release PR), so it shows before the merge.
       - name: Release setup
@@ -760,7 +762,9 @@ jobs:
       - id: tools
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
