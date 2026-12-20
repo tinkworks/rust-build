@@ -8,10 +8,13 @@ All numbers: one 4 vCPU VM (Intel Xeon @ 2.20 GHz, 7.8 GB RAM, Linux 6.1), rustc
 string literal changed inside a function body of `crates/sim-core/src/already.rs`, a new value every
 run. Medians of 5 runs unless the table says otherwise. The host drifts between sittings: the same
 baseline measured 88.1 s (A: 5 runs, `cargo test --workspace --no-run`) and 102.8 s (A′: an earlier
-sitting, 4 runs, `cargo nextest run --workspace --no-run`, another command), a **17%** difference.
-A variant therefore has to beat a baseline of its own sitting by more than 17% to count, and only G
-does. Which sittings the other variants shared wasn't recorded (D′ and A′ are the exceptions), so
-E, F, C and D are **unproven** until rerun alternated with the baseline in one sitting. Every run is in [`results/runs.txt`](results/runs.txt). This VM is about 1.5× slower than
+sitting, 4 runs, `cargo nextest run --workspace --no-run`, another command): the drift is **up to 17%**, and that includes the difference between the two
+commands. Rule used: a variant counts as measured only if it beats **both** baselines by more than
+17%. Only G does (−35% against A, −44% against A′). Which sitting G, E, F, B and C ran in wasn't
+recorded; only D′ and A′ are known to share one. In that one, merging the tests gave −19.0% (83.3 s
+against 102.8 s, ranges not touching); in the other sitting (D against A) about 0%. The gain did
+not repeat, so D is unproven, and so are E, F and C until rerun alternated with the baseline in one
+sitting. Every run is in [`results/runs.txt`](results/runs.txt). This VM is about 1.5× slower than
 the one behind the 61 s of #324 (clean build 599 s here), so compare shares and ratios, not seconds.
 
 ## Result
@@ -20,7 +23,7 @@ the one behind the 61 s of #324 (clean build 599 s here), so compare shares and 
 | --- | --- | --- | --- |
 | Baseline | 88.1 s (86.3–98.4); 168 executables, 7.0 GB | | |
 | `debug = 0` + merged tests + no examples (G) | **57.4 s** (54.5–67.1); 84 executables, 1.55 GB | **−35%** | beyond the drift (−44% against A′); costs backtrace lines, see below |
-| `debug = 0` (E) | 74.9 s (74.1–81.3); clean 536 s | −15% | **unproven** (within the 17% drift); backtraces lose `file:line` |
+| `debug = 0` (E) | 74.9 s (74.1–81.3); clean 536 s | −15% | **unproven** (within the drift of up to 17%); backtraces lose `file:line` |
 | `split-debuginfo = "unpacked"` (F) | 78.5 s (68.5–83.4); clean 489 s vs 599 s (n=1) | −11% | **unproven** (within the drift); **keeps `file:line` in backtraces** |
 | Merged tests + no examples (C) | 78.8 s (76.6–80.7); 84 executables | −10% **for both together** | **unproven** (within the drift) |
 | Merged tests alone (D) | 87.7 s (81.0–94.7); 83.3 s in an earlier sitting | 0 to −19% (two sittings) | unproven |
@@ -60,7 +63,8 @@ own in this version's output. Waiting on another crate: cargo's timing report sh
 with only 2 rustc processes running (`simee-core` and its test unit while every dependent waits for
 the 20 s lib), 91 s with all 4 busy. After the first 20 s the build is limited by CPU, so any work
 taken out of the table above comes straight off the wall time. The 29 examples cost 32 s of the 408 s
-of unit time cargo reports, the 38 integration tests 71 s.
+of unit time cargo reports, the 38 integration tests 71 s. The per-crate split and these two
+figures come from cargo's timing report and the phase log of that run; they are not in `results/`.
 
 This matches the 36% link share of #324 (32.5% here, 95 links against 96). What #324 didn't show:
 the incremental cache writes are the second largest item, and LLVM is only 3%.
@@ -140,8 +144,9 @@ Not measured: this VM has 4 vCPUs (`nproc`), the threshold was 8. #321 found no 
 ## 5. Recommendation, in order of gain
 
 For simee (numbers: `sim-core` body edit; G = all three together, **−35%**). Items 1 and 2 are
-unproven one by one (within the 17% drift): confirm each with a rerun alternated with the baseline
-in one sitting before adopting it; only the three together (G) are beyond the drift.
+unproven one by one (each beats only one of the two baselines by more than 17%, or neither; merging the
+tests gave −19% in one sitting and about 0% in the other): confirm each with a rerun alternated with the baseline
+in one sitting before adopting it; only the three together (G) beat both baselines by more than 17%.
 
 1. **`debug = 0` in the edit loop (−15%, unproven; executables 7.0 → 2.5 GB), or `split-debuginfo =
    "unpacked"` in `[profile.dev]` (−11%, unproven; clean build −18% with n=1; backtraces keep `file:line`,
