@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Source this before measuring: the settings simee's own manifest asks for, whatever the host's
 # ~/.cargo/config.toml says. A config file beats a manifest's [profile], so a host in "low-disk mode"
 # (incremental = false, jobs = 2, debug = 0) silently measures a different build. Found on the
