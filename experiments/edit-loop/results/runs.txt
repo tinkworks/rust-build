@@ -1,0 +1,21 @@
+Measured 2026-12-20 on one VM: Intel Xeon @ 2.20 GHz, 4 vCPUs, 7.8 GB RAM, Linux 6.1, rustc/cargo 1.100.1.
+Workspace: auto-mobile-oss/simee at c9192f6 (not 4e5dbd7 as in compiler-backend.md), `cargo test --workspace
+--no-run` (what `cargo nextest run --workspace --no-run` builds), env.sh settings, nothing else running.
+Edit = a string literal inside a function body of crates/sim-core/src/already.rs (a different value each run).
+Seconds per run, in order; the median is in the README.
+
+clean build, nextest --no-run, line-tables-only, 4 jobs ........ 599 (n=1)
+noop ........................................................... 1.84, 2.52 (n=2)
+
+A  baseline                                   88.06 | 98.37 95.63 88.06 86.28 87.02
+A' baseline, an earlier sitting, 4 runs, cargo nextest run --workspace --no-run  102.78 | 90.32 105.4 110.8 100.15
+B  no examples (--lib --bins --tests)         92.44 | 78.46 100.07 98.44 92.44 89.55
+D  tests merged                               87.69 | 81.02 93.32 94.71 86.65 87.69
+D' tests merged, an earlier sitting            83.29 | 83.29 88.45 82.47 78.44 84.37
+C  merged + no examples                       78.78 | 78.78 77.73 79.62 80.74 76.56
+E  debug = 0                                  74.93 | 81.34 74.12 74.85 79.02 74.93   clean 536 (n=1)
+F  split-debuginfo = unpacked                 78.54 | 78.54 71.92 78.77 83.35 68.54   clean 489 (n=1)
+G  debug = 0 + merged + no examples           57.37 | 55.6 54.48 57.37 59.4 67.09
+
+executables built (count, size): A 168, 7.03 GB | B 139, 6.21 GB | D 113, 4.85 GB | C 84, 4.03 GB
+                                 E 168, 2.52 GB | F 168, 5.26 GB | G 84, 1.55 GB

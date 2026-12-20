@@ -27,6 +27,7 @@ nothing = [
     "ci/vm/**",
     "CLAUDE.md",
     "docs/**",
+    "experiments/edit-loop/**",
     "fuzz/**", # strip:fuzz
     "LICENSE*",
     "Makefile",
