@@ -185,7 +185,7 @@ Not measured here (Linux only): macOS's linker (the earlier work found ld-prime 
 `split-debuginfo` there, the Cranelift backend on macOS (its aarch64 Apple support, and the
 hypervisor crates' inline assembly, which Linux doesn't build), wild (Linux only), and how
 `simee-apple-tooling`, `simee-coresim` and the other crates `#![cfg(target_os = "macos")]` change
-every figure above. `desktop/` (Rune) is a separate workspace and was not measured.
+every figure above. The Rune GUI workspace is separate and was not measured.
 
 ## Not done
 
@@ -196,7 +196,7 @@ every figure above. `desktop/` (Rune) is a separate workspace and was not measur
   simee's `docs/benchmarks.md`: the gate-passing run through `scripts/bench/build-times.sh`). The
   bump to 1.100.1 and wild are an issue with these rows
   ([#4581](https://github.com/auto-mobile-oss/simee/issues/4581)), not made: the bump touches the
-  toolchain pins of simee, Rune and Bazel, and wild's gain is inside the drift. Merging simee's
+  toolchain pins of simee, Rune and its other build systems, and wild's gain is inside the drift. Merging simee's
   other test binaries is not started.
 
 ## Sources
