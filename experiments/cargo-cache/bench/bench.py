@@ -127,13 +127,17 @@ class Project:
         which, shape = kind.split("-")
         path = self.work / self.c.get("edits", {}).get(job, self.c)[which]
         probe = f"ucache_probe_{n}"
-        allow = "#[allow(dead_code, clippy::all, clippy::pedantic, clippy::nursery, missing_docs)]"
         if shape == "body":
-            text = f"\n{allow}\nfn {probe}() -> u32 {{ {n} }}\n"
+            text = f'#[expect(dead_code, reason = "benchmark probe")]\nfn {probe}() -> u32 {{\n    {n}\n}}\n\n'
         else:
-            text = f"\n/// Benchmark probe.\n{allow}\npub fn {probe}() -> u32 {{ {n} }}\n"
-        with open(path, "a") as f:
-            f.write(text)
+            text = f"/// Benchmark probe.\n#[must_use]\npub const fn {probe}() -> u32 {{\n    {n}\n}}\n\n"
+        # After the file's leading inner attributes and `//!` docs, so that no item follows a test module.
+        lines = path.read_text().splitlines(keepends=True)
+        at = 0
+        while at < len(lines) and (lines[at].startswith(("//!", "#![")) or not lines[at].strip()):
+            at += 1
+        lines.insert(at, text)
+        path.write_text("".join(lines))
 
 
 # ---------------------------------------------------------------- strategies
@@ -301,6 +305,14 @@ def cmd_cold(name, job):
 
 
 def apply_strategy_restore(p, job, strategy, target):
+    if strategy == "archive-full":
+        # The archive as it would be if the job did not clean the workspace's own units first.
+        full = ROOT / "archives" / f"{p.name}-{job}-full.tzst"
+        if not full.exists():
+            must(f"tar -C {ROOT}/kept/{p.name}-{job}/target -cf - . | zstd -q -T0 -3 -o {full}")
+        shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(parents=True)
+        return {"secs": must(f"zstd -dc -T0 {full} | tar -x -C {target}")["secs"]}
     if strategy == "archive":
         return Archive(p, job).restore(target)
     if strategy == "ucache":
@@ -378,6 +390,7 @@ def cmd_sccache_cold(name, job):
 
 
 REASON = re.compile(r"dirty: (\w+)(?:\((\w+))?")
+ERROR = re.compile(r"fingerprint error for (\S+) v")
 DIRTY = re.compile(r"fingerprint dirty for (\S+) v")
 
 
@@ -395,6 +408,12 @@ def cmd_why(name, job, strategy):
     for c in cmds:
         cur = None
         for line in open(c["log"], errors="replace"):
+            m = ERROR.search(line)
+            if m:
+                who = "workspace" if m.group(1) in members else "dependency"
+                reasons.setdefault(f"{who}: no fingerprint on disk", set()).add(m.group(1))
+                cur = None
+                continue
             m = DIRTY.search(line)
             if m:
                 cur = m.group(1)
@@ -451,8 +470,10 @@ def cmd_history(name, job, n, names, strategies):
     for s in strategies:
         shutil.rmtree(tdir(s), ignore_errors=True)
     uc, ar, sc = Ucache(p, job), Archive(p, job), Sccache(p, job)
-    shutil.rmtree(uc.store, ignore_errors=True)
-    shutil.rmtree(sc.dir, ignore_errors=True)
+    if "ucache" in strategies:
+        shutil.rmtree(uc.store, ignore_errors=True)
+    if "sccache" in strategies:
+        shutil.rmtree(sc.dir, ignore_errors=True)
     prev_key = None
     written = {s: 0 for s in strategies}
     live = {s: 0 for s in strategies}
@@ -519,6 +540,33 @@ def cmd_history(name, job, n, names, strategies):
     print("ucache gc:", gc["out"][:200], "live after gc:", du(uc.store))
 
 
+def cmd_restore_times(name, job, reps=3):
+    """Restore time alone, repeated: the archive, and the store as a disk and as a network."""
+    p = Project(name)
+    p.checkout()
+    target = ROOT / "target" / f"{name}-{job}-rt"
+    variants = [
+        ("archive (tar + zstd -T0)", lambda: Archive(p, job).restore(target)),
+        ("ucache, local disk, 8 threads", lambda: Ucache(p, job).restore(target)),
+        ("ucache, 16 threads", lambda: Ucache(p, job, "--threads 16").restore(target)),
+        ("ucache, 25 ms + 400 Mbit/s per connection, 16 threads", lambda: Ucache(p, job, "--threads 16 --sim-latency-ms 25 --sim-mbps 400").restore(target)),
+        ("ucache, 200 ms + 400 Mbit/s per connection, 16 threads", lambda: Ucache(p, job, "--threads 16 --sim-latency-ms 200 --sim-mbps 400").restore(target)),
+        ("ucache, 200 ms + 400 Mbit/s per connection, 64 threads", lambda: Ucache(p, job, "--threads 64 --sim-latency-ms 200 --sim-mbps 400").restore(target)),
+    ]
+    for label, fn in variants:
+        secs = []
+        extra = {}
+        for _ in range(reps):
+            r = fn()
+            secs.append(round(r["secs"], 2))
+            extra = r.get("report", {})
+        rec = {"scenario": "restore-times", "variant": label, "secs": secs, "median": statistics.median(secs),
+               "restored": extra.get("restored"), "bytes": extra.get("bytes")}
+        print(json.dumps(record(name, job, rec)))
+    rm = lambda: shutil.rmtree(target, ignore_errors=True)
+    rm()
+
+
 def main(argv):
     if len(argv) < 3 and argv[1:2] != ["help"]:
         print(__doc__)
@@ -540,6 +588,8 @@ def main(argv):
     elif cmd == "history":
         cmd_history(name, job, int(opts.get("--commits", 10)), [x for x in opts.get("--cmds", "").split(",") if x],
                     opts.get("--strategies", "archive,ucache,sccache,kept").split(","))
+    elif cmd == "restore-times":
+        cmd_restore_times(name, job)
     elif cmd == "why":
         cmd_why(name, job, argv[4])
     else:

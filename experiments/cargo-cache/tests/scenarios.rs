@@ -26,7 +26,11 @@ fn saved(h: &Harness, w: &World) {
 }
 
 fn units_compiled(h: &Harness, env: &HashMap<String, String>) -> usize {
-    let (ok, _, err) = h.cargo(env, &["build", "--offline", "-v"]);
+    units_compiled_with(h, env, &["build", "--offline", "-v"])
+}
+
+fn units_compiled_with(h: &Harness, env: &HashMap<String, String>, args: &[&str]) -> usize {
+    let (ok, _, err) = h.cargo(env, args);
     assert!(ok, "{err}");
     err.lines().filter(|l| l.contains("Running `") && l.contains("rustc")).count()
 }
@@ -304,11 +308,11 @@ fn an_undeclared_environment_read_is_a_known_gap_and_the_salt_closes_it() {
     }
 }
 
-/// A build script that declares no input is never restored: cargo's own fingerprint for it holds the
-/// package's newest file time, which no copy of the old one can match. The build is right and the
-/// unit is in the report as skipped.
+/// A build script that declares no input has, in cargo's own fingerprint, the newest file time of its
+/// package. A restore dates the package's files back to the saved time (their content is what was
+/// saved), so cargo computes the same string and builds nothing; one changed file, and it builds.
 #[test]
-fn a_build_script_with_no_inputs_declared_is_built_every_time() {
+fn a_build_script_with_no_inputs_declared_is_restored_by_dating_the_package_back() {
     for tc in toolchains() {
         let mut w = World::new(3);
         w.c2_no_rerun = true;
@@ -318,10 +322,15 @@ fn a_build_script_with_no_inputs_declared_is_built_every_time() {
         h.wipe_target();
         let ctx = h.ctx(&no_env());
         let r = engine::restore(&ctx, &h.store(), &Scope::named("main"), &h.trust(), &opts()).unwrap();
-        let saved_units = index::read_latest(&h.store(), "main", &h.trust()).unwrap().0.unwrap().entries.len();
-        assert!(r.restored < saved_units + 1);
-        let seen = h.observe(&no_env()).unwrap();
-        assert_eq!(seen, h.clean_build(&no_env()).unwrap(), "{tc}");
+        assert_eq!(r.rejected_changed + r.rejected_no_entry + r.damaged, 0, "{tc}: {r:?}");
+        let n = units_compiled(&h, &no_env());
+        assert_eq!(n, 0, "{tc}: cargo ran rustc {n} times after a full restore");
+        // One file of c2 changes: its script runs again, and what is built on it.
+        w.consts[2] = 8;
+        h.checkout(&w);
+        let (cached, _) = h.cached_build(&w.env(), "job").unwrap();
+        assert_eq!(cached, h.clean_build(&w.env()).unwrap(), "{tc}");
+        assert!(cached.run.contains("c2:8"));
     }
 }
 
@@ -348,5 +357,39 @@ fn a_key_does_not_depend_on_file_times() {
         }
         let ctx = h.ctx(&no_env());
         assert_eq!(a, keys(&ctx), "{tc}");
+    }
+}
+
+/// Things a real workspace has that the generated one doesn't: an example (its output sits beside the
+/// units' in the old layout), and a file of a package that is a symlink (cargo reads the time of what it
+/// points at). Both must come back fresh, in a package whose build script declares nothing.
+#[test]
+fn examples_and_symlinked_files_are_restored() {
+    for tc in toolchains() {
+        let mut w = World::new(3);
+        w.c2_no_rerun = true;
+        let h = Harness::new(&tc, Leave::Nothing);
+        let extra = |h: &Harness| {
+            let ws = h.ws();
+            fs::create_dir_all(ws.join("c2/examples")).unwrap();
+            fs::write(ws.join("c2/examples/e.rs"), "fn main() { println!(\"{}\", c2::value()); }\n").unwrap();
+            fs::write(ws.join("LICENSE"), "a license\n").unwrap();
+            std::os::unix::fs::symlink("../LICENSE", ws.join("c2/LICENSE")).unwrap();
+        };
+        let check = ["check", "--all-targets", "--offline", "-v"];
+        h.checkout(&w);
+        extra(&h);
+        h.wipe_target();
+        assert!(units_compiled_with(&h, &no_env(), &check) > 0);
+        let ctx = h.ctx(&no_env());
+        engine::save(&ctx, &h.store(), &Scope::named("main"), &h.trust(), Some(h.signer()), None, &opts()).unwrap();
+        h.checkout(&w);
+        extra(&h);
+        h.wipe_target();
+        let ctx = h.ctx(&no_env());
+        let r = engine::restore(&ctx, &h.store(), &Scope::named("main"), &h.trust(), &opts()).unwrap();
+        assert_eq!(r.rejected_changed + r.rejected_no_entry + r.damaged, 0, "{tc}: {r:?}");
+        let n = units_compiled_with(&h, &no_env(), &check);
+        assert_eq!(n, 0, "{tc}: cargo ran rustc {n} times after a full restore");
     }
 }

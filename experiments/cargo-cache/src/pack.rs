@@ -162,7 +162,7 @@ pub fn belongs(unit_key: &str, layout: Layout, rel: &Path) -> bool {
                     let first = name.split('/').next().unwrap_or("");
                     first == format!("{pkg}-{id}")
                 }
-                "deps" => {
+                "deps" | "examples" => {
                     let file = name.split('/').next().unwrap_or("");
                     !name.contains('/') && crate::layout::split_id(file).is_some_and(|(_, i)| i == id)
                 }

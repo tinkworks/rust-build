@@ -247,12 +247,12 @@ fn scan_v1(root: &Path, profile: &Path, units: &mut Vec<Unit>) -> io::Result<()>
     // Every file or directory of the profile with a unit id in its name, grouped by id.
     let mut by_id: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     let mut pkg_of: BTreeMap<String, String> = BTreeMap::new();
-    for sub in [".fingerprint", "build", "deps"] {
+    for sub in [".fingerprint", "build", "deps", "examples"] {
         let Ok(rd) = fs::read_dir(root.join(profile).join(sub)) else { continue };
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some((head, id)) = split_id(&name) else { continue };
-            if sub != "deps" {
+            if sub != "deps" && sub != "examples" {
                 pkg_of.entry(id.to_string()).or_insert_with(|| head.to_string());
             }
             by_id.entry(id.to_string()).or_default().push(profile.join(sub).join(&name));

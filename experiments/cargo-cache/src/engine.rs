@@ -306,6 +306,12 @@ pub fn restore(ctx: &Ctx, store: &dyn Store, scope: &Scope, trust: &Trust, opts:
         }
     }
     report.stamp_secs = stamp.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    for (unit, _, e) in &written {
+        if let Some(stamp) = &e.manifest.restamp {
+            let pkg = parse_unit_key(unit).map(|p| p.1).unwrap_or_default();
+            let _ = restamp_package(ctx, &pkg, stamp);
+        }
+    }
     let state: BTreeMap<String, String> = written.iter().map(|(u, _, e)| (u.clone(), e.key.clone())).collect();
     merge_state(&ctx.root, &state)?;
     report.secs = t0.elapsed().as_secs_f64();
@@ -517,6 +523,28 @@ fn newest(p: &Path) -> Option<SystemTime> {
 pub fn set_mtime(path: &Path, t: SystemTime) -> io::Result<()> {
     let f = fs::OpenOptions::new().write(true).open(path)?;
     f.set_modified(t)
+}
+
+/// Dates a package's files back so that cargo's fingerprint of a build script with no declared input
+/// (`<secs>.<nanos>s (<newest file>)`) comes out as it was saved. Only files newer than that moment are
+/// touched, the newest one gets exactly the saved time and the others a second before it. It is done
+/// to a package whose every file has the content it had when the string was made.
+fn restamp_package(ctx: &Ctx, pkg: &str, stamp: &str) -> Option<()> {
+    let (time, rest) = stamp.split_once("s (")?;
+    let newest = rest.strip_suffix(')')?;
+    let (secs, nanos) = time.split_once('.')?;
+    let at = SystemTime::UNIX_EPOCH + Duration::new(secs.parse().ok()?, nanos.parse().ok()?);
+    let before = at.checked_sub(Duration::from_secs(1))?;
+    let root = &ctx.pkgs.one(pkg)?.root;
+    for rel in inputs::package_files(root) {
+        let path = root.join(&rel);
+        let want = if rel == Path::new(newest) { at } else { before };
+        let have = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+        if rel == Path::new(newest) || have > want {
+            set_mtime(&path, want).ok()?;
+        }
+    }
+    Some(())
 }
 
 const STATE: &str = ".ucache-state.json";

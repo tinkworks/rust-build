@@ -151,6 +151,32 @@ pub fn hash_file(path: &Path) -> Option<Hash> {
     Some(*h.finalize().as_bytes())
 }
 
+/// Every file of a package, relative to its root, except `target/` and `.git/`.
+pub fn package_files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name();
+            if name == "target" || name == ".git" {
+                continue;
+            }
+            let Ok(ty) = e.file_type() else { continue };
+            let child = rel.join(&name);
+            if ty.is_dir() {
+                walk(&e.path(), &child, out);
+            } else if ty.is_file() || (ty.is_symlink() && fs::metadata(e.path()).is_ok_and(|m| m.is_file())) {
+                // A symlink to a file counts: cargo reads the time of what it points at.
+                out.push(child);
+            }
+        }
+    }
+    walk(root, Path::new(""), &mut out);
+    out
+}
+
 /// A directory's hash covers every file's name and content, not the modification times, and leaves
 /// out what is never an input: `target/` and `.git/`.
 fn hash_tree(dir: &Path, rel: &Path, h: &mut blake3::Hasher) {
@@ -253,6 +279,11 @@ pub struct Manifest {
     pub env: Vec<(String, Option<String>)>,
     /// Names of the units this one was built against.
     pub deps: Vec<String>,
+    /// For the run of a build script that declares no input: cargo's fingerprint then holds the
+    /// package's newest file time as `<secs>.<nanos>s (<file>)`. A restore dates the package's files
+    /// back to it (their content is what was saved), so that cargo computes the same string.
+    #[serde(default)]
+    pub restamp: Option<String>,
 }
 
 /// Why a unit can't be stored.
@@ -316,6 +347,7 @@ pub fn manifest(
     let mut files: Vec<FileRef> = Vec::new();
     let mut env: Vec<(String, Option<String>)> = Vec::new();
     let path_pkg = ctx.pkgs.one(&unit.pkg).filter(|p| p.is_path);
+    let mut restamp = None;
     match unit.kind {
         Kind::BuildScriptRun => {
             let mut declared = false;
@@ -332,11 +364,16 @@ pub fn manifest(
                         declared = true;
                         env.push((var.clone(), val.clone()));
                     }
-                    Local::Precalculated => {
-                        // Cargo puts the package's newest modification time into the fingerprint of a
-                        // build script that declares nothing: no restored copy can ever match.
-                        if path_pkg.is_some() {
-                            return skip("build script without rerun-if-*: cargo's fingerprint holds a modification time");
+                    Local::Precalculated(stamp) => {
+                        // Cargo puts the package's newest file time into the fingerprint of a build
+                        // script that declares nothing. Every file of the package is an input then
+                        // (that is what cargo's rule means), and a restore sets the times back.
+                        if let Some(pkg) = path_pkg {
+                            for rel in package_files(&pkg.root) {
+                                let name = format!("pkg:{}", rel.display());
+                                files.push(file_ref(ctx, name, Some(&pkg.root.join(&rel))));
+                            }
+                            restamp = Some(stamp.clone());
                         }
                     }
                     Local::CheckDepInfo { .. } => return skip("unexpected local fingerprint"),
@@ -366,7 +403,7 @@ pub fn manifest(
     files.dedup();
     env.sort();
     env.dedup();
-    Ok(Manifest { files, env, deps })
+    Ok(Manifest { files, env, deps, restamp })
 }
 
 /// The file a recorded name stands for today.

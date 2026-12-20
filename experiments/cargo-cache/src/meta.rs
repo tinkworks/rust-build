@@ -95,7 +95,8 @@ pub enum Local {
     CheckDepInfo { dep_info: String },
     RerunIfChanged { output: String, paths: Vec<String> },
     RerunIfEnvChanged { var: String, val: Option<String> },
-    Precalculated,
+    /// Cargo's own string: the newest file time of the package and the file's name.
+    Precalculated(String),
 }
 
 #[derive(Clone, Debug)]
@@ -131,7 +132,7 @@ pub fn parse_fingerprint(text: &str) -> Option<Fingerprint> {
                 var: body.get("var")?.as_str()?.to_string(),
                 val: body.get("val").and_then(|x| x.as_str()).map(str::to_string),
             },
-            "Precalculated" => Local::Precalculated,
+            "Precalculated" => Local::Precalculated(body.as_str()?.to_string()),
             _ => return None,
         });
     }
