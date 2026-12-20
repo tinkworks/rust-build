@@ -468,9 +468,11 @@ with a SHA-256 check, its version in `ci/tools.txt`.
 
 `scripts/lint.sh` (`make lint-scripts`, CI job `static`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
-above (offline: the online audits can't read private action repositories), relative links in every
-tracked `*.md` (`scripts/ci/links.py`: the file exists and the `#anchor` is a heading there; no
-fetching, so a flaky site can't fail a PR), and the scripts' own `*.test.sh`. Locally a missing
+above (offline: the online audits can't read private action repositories), and the scripts' own
+`*.test.sh`. Relative links in every tracked `*.md` (the file exists and the `#anchor` is a heading
+there; no fetching, so a flaky site can't fail a PR) are the rule `links` of `repo-rules.toml`, and
+`unsafe` outside the boundary crates, with their lints, is its rule `unsafe`
+(`scripts/repo-rules-config.test.sh` plants a violation of each). Locally a missing
 tool is skipped; CI passes `--require`. Not adopted: shfmt (a style-only rewrite of every script)
 and yamllint (actionlint already parses every workflow).
 

@@ -49,7 +49,7 @@ crate**: a thin crate listed in `allow` of the rule `unsafe` in `repo-rules.toml
    (`RUSTFLAGS=-Zsanitizer=address`, nightly, Linux) is the complement.
 
 6. **List it.** Add `<crate directory>/**`, with the reason it needs `unsafe`, to `allow` of the rule
-   `unsafe` in `repo-rules.toml`, in the same PR. It is the only list. `scripts/check-unsafe.sh` (CI's
-   `static` job and the pre-push gate) fails on `unsafe` or an `unsafe_code` opt-out outside the
+   `unsafe` in `repo-rules.toml`, in the same PR. It is the only list. The rule (CI's
+   `static` job and the pre-push gate, `make unsafe`) fails on `unsafe` or an `unsafe_code` opt-out outside the
    listed crates, and on a listed crate that doesn't exist, uses no `unsafe` or lacks a boundary lint
    (`unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`).

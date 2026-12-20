@@ -199,7 +199,6 @@ paths = [
 [check.unsafe]
 paths = [
     "repo-rules.toml",
-    "scripts/check-unsafe.sh",
 ]
 
 [check.prepush]

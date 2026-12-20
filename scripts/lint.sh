@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Lint everything that isn't Rust or the web UI: workflows, shell scripts, spelling, workflow
-# security, relative links in the Markdown, plus the scripts' own tests. Seconds, no build. CI runs `--require`; locally a
+# security, plus the scripts' own tests (relative links in the Markdown are the rule `links` of
+# repo-rules.toml). Seconds, no build. CI runs `--require`; locally a
 # missing tool prints "skipped" (install them with `make tools`; versions in ci/tools.txt).
 #
-#   scripts/lint.sh [--require] [actionlint|shellcheck|typos|zizmor|links|scripts]...
+#   scripts/lint.sh [--require] [actionlint|shellcheck|typos|zizmor|scripts]...
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -13,7 +14,7 @@ if [[ "${1:-}" == --require ]]; then
   shift
 fi
 checks=("$@")
-[[ ${#checks[@]} -gt 0 ]] || checks=(actionlint shellcheck typos zizmor links scripts)
+[[ ${#checks[@]} -gt 0 ]] || checks=(actionlint shellcheck typos zizmor scripts)
 
 failed=()
 run() {
@@ -40,8 +41,6 @@ for c in "${checks[@]}"; do
     # Medium and above fail. Offline: the online audits need read access to every action's
     # repository, which a private action (e.g. tinkworks/waaagh) denies to a workflow token.
     zizmor) run zizmor zizmor zizmor --offline --quiet --min-severity medium .github/workflows ;;
-    # Offline: files and #anchors only, so a flaky site can't fail a PR.
-    links) run links python3 python3 -I scripts/ci/links.py ;;
     # All at once: each works in a temporary directory of its own.
     scripts)
       tests=()

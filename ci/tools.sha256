@@ -20,9 +20,9 @@ c4721afd1a0a9f0e562f2c7fe9dde9ce65fe4f3415fe2383314a322dee507eae  one-unit-x86_6
 07e5e2154628ae7d577e788c84c59e5f4738b3067e49584c904143d2232322d5  release-plan-x86_64-unknown-linux-musl-v0.4.6.tar.gz
 c80e44604056674b31802f0d1d68f6028d652a4289c8960698c87bdf47ad854d  release-plan-aarch64-unknown-linux-musl-v0.4.6.tar.gz
 39c0184254dd64c0bb895fb7530ddf6642694f8e09b68dbadc0be6de5adc4d71  release-plan-aarch64-apple-darwin-v0.4.6.tar.gz
-42f52f10ef5cea33f67f2e6228ae37bce487c1eb624527e78d6c0d6701677475  repo-rules-x86_64-unknown-linux-musl-v0.2.0.tar.gz
-4684adf75d36a98a2f575eb9b340419bf3bb218525ab0ea78dda5dfbc03ac21d  repo-rules-aarch64-unknown-linux-musl-v0.2.0.tar.gz
-509ec6bc9a7fffb67f7fad8dfb7965f4f378cd33ac124999cf5755c87bfa57e9  repo-rules-aarch64-apple-darwin-v0.2.0.tar.gz
+eaaaac62b469f3a46f3ceaaac3c157759e1b890a04fffde8d20faee6f6a9714f  repo-rules-x86_64-unknown-linux-musl-v0.5.1.tar.gz
+55395a065a59995d03c0ea567f6e77796bdbace8f2ae8a2860bd7a660bdff223  repo-rules-aarch64-unknown-linux-musl-v0.5.1.tar.gz
+58cbff1e9f3a01da8d3511c49c5f882206f1a9ec32a0c623ce4f3c954caca6b3  repo-rules-aarch64-apple-darwin-v0.5.1.tar.gz
 2392040203d83de243d02a21a975bb5450128101e095e8c851b0f7c0d04cb561  ci-setup-x86_64-unknown-linux-musl-v0.3.10.tar.gz
 abd00885899718526a05c65c65335adb48dbceb31afce0c5eca57efb408f04e9  ci-setup-aarch64-unknown-linux-musl-v0.3.10.tar.gz
 b41d8123b24b48a1445c08ced0fc1793eb99baec9d4ccc78c48b58312fe3c37d  ci-setup-aarch64-apple-darwin-v0.3.10.tar.gz
