@@ -203,9 +203,9 @@ class Table(unittest.TestCase):
         self.assertEqual(releases.table(files, latest), (
             "| | Uses | Doesn't use yet |\n"
             "| --- | --- | --- |\n"
-            "| rust-build | ci-setup 0.2.0, lock-rules 0.2.0 (latest 0.5.1), repo-rules 0.2.0 (latest 0.3.0) | ci-verdict, one-unit, release-plan |\n"
-            "| repo-rules | lock-rules 0.5.1 | ci-setup, ci-verdict, one-unit, release-plan |\n"
-            "| ci-setup | none | ci-verdict, lock-rules, one-unit, release-plan, repo-rules |\n"
+            "| rust-build | ci-setup 0.2.0, lock-rules 0.2.0 (latest 0.5.1), repo-rules 0.2.0 (latest 0.3.0) | ci-verdict, nagz, one-unit, release-plan |\n"
+            "| repo-rules | lock-rules 0.5.1 | ci-setup, ci-verdict, nagz, one-unit, release-plan |\n"
+            "| ci-setup | none | ci-verdict, lock-rules, nagz, one-unit, release-plan, repo-rules |\n"
         ))
 
     def test_a_cell_names_what_is_newer(self):
