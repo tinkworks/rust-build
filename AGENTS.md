@@ -112,7 +112,7 @@ cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
 scripts/cross-clippy.sh x86_64-pc-windows-msvc   # lint another target's cfg arms (also aarch64-apple-darwin)
-make unsafe                  # the rule `unsafe` alone: unsafe only in listed boundary crates, with SAFETY lints
+make unsafe                  # unsafe only in listed boundary crates, with SAFETY lints
 scripts/ci/repo-rules.sh origin/main   # repo-rules.toml
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
@@ -129,7 +129,7 @@ After any change: `cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
 
 The only crates allowed to use `unsafe` are the `allow` entries of the rule `unsafe` in
 `repo-rules.toml`. Each must set the boundary lints (`// SAFETY:` on every block) and run its tests
-under Miri (`.github/workflows/miri.yml`). The rule `unsafe` (`boundary`) checks the list and the lints.
+under Miri (`.github/workflows/miri.yml`). Rule `unsafe` checks the list and lints.
 Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boundaries.md`.
 
 ## Map
