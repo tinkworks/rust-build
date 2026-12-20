@@ -116,7 +116,7 @@ docs/benchmarks.md              rust
 docs/verification/*             tla
 mek/*                           -
 docs/*                          -
-experiments/*                   -
+experiments/edit-loop/*       -
 # It has its own workflow, and its build output isn't committed. # strip:web
 web/*                           web # strip:web
 fuzz/*.rs                       cargo # strip:fuzz

@@ -6,9 +6,12 @@ a minute. Where does it go, and what would make it much faster?
 All numbers: one 4 vCPU VM (Intel Xeon @ 2.20 GHz, 7.8 GB RAM, Linux 6.1), rustc and cargo 1.100.1,
 2026-12-20, simee at `c9192f6`, `cargo test --workspace --no-run`, nothing else running. "Edit" is a
 string literal changed inside a function body of `crates/sim-core/src/already.rs`, a new value every
-run. Medians of 5 runs unless the table says otherwise; the host drifts by about 10% between
-sittings (the same baseline measured 88 s and 103 s), so a difference under that is called
-unproven. Every run is in [`results/runs.txt`](results/runs.txt). This VM is about 1.5× slower than
+run. Medians of 5 runs unless the table says otherwise. The host drifts between sittings: the same
+baseline measured 88.1 s (A: 5 runs, `cargo test --workspace --no-run`) and 102.8 s (A′: an earlier
+sitting, 4 runs, `cargo nextest run --workspace --no-run`, another command), a **17%** difference.
+A variant therefore has to beat a baseline of its own sitting by more than 17% to count, and only G
+does. Which sittings the other variants shared wasn't recorded (D′ and A′ are the exceptions), so
+E, F, C and D are **unproven** until rerun alternated with the baseline in one sitting. Every run is in [`results/runs.txt`](results/runs.txt). This VM is about 1.5× slower than
 the one behind the 61 s of #324 (clean build 599 s here), so compare shares and ratios, not seconds.
 
 ## Result
@@ -16,14 +19,18 @@ the one behind the 61 s of #324 (clean build 599 s here), so compare shares and 
 | Idea | Edit in `sim-core` (median, range) | vs baseline | Verdict |
 | --- | --- | --- | --- |
 | Baseline | 88.1 s (86.3–98.4); 168 executables, 7.0 GB | | |
-| `debug = 0` + merged tests + no examples (G) | **57.4 s** (54.5–67.1); 84 executables, 1.55 GB | **−35%** | measured; costs backtrace lines, see below |
-| `debug = 0` (E) | 74.9 s (74.1–81.3); clean 536 s | −15% | measured; backtraces lose `file:line` |
-| `split-debuginfo = "unpacked"` (F) | 78.5 s (68.5–83.4); clean 489 s vs 599 s (n=1) | −11% | measured; **keeps `file:line` in backtraces** |
-| Merged tests + no examples (C) | 78.8 s (76.6–80.7); 84 executables | −10% | measured |
-| Merged tests alone (D) | 87.7 s (81.0–94.7); 83.3 s in an earlier sitting | 0 to −19% (pooled −10%) | unproven alone |
+| `debug = 0` + merged tests + no examples (G) | **57.4 s** (54.5–67.1); 84 executables, 1.55 GB | **−35%** | beyond the drift (−44% against A′); costs backtrace lines, see below |
+| `debug = 0` (E) | 74.9 s (74.1–81.3); clean 536 s | −15% | **unproven** (within the 17% drift); backtraces lose `file:line` |
+| `split-debuginfo = "unpacked"` (F) | 78.5 s (68.5–83.4); clean 489 s vs 599 s (n=1) | −11% | **unproven** (within the drift); **keeps `file:line` in backtraces** |
+| Merged tests + no examples (C) | 78.8 s (76.6–80.7); 84 executables | −10% **for both together** | **unproven** (within the drift) |
+| Merged tests alone (D) | 87.7 s (81.0–94.7); 83.3 s in an earlier sitting | 0 to −19% (two sittings) | unproven |
 | No examples alone (B) | 92.4 s (78.5–100.1) | 0 | no effect alone |
-| Skip dependents when the interface is unchanged | not possible on stable | ceiling −50% (computed) | stopped, see below |
+| Skip dependents when the interface is unchanged | not possible on stable | ceiling about −54% (computed) | stopped, see below |
 | Parallel frontend on 8+ cores | not measured: this VM has 4 vCPUs | | |
+
+G (−35%) is more than E and C together would give (0.85 × 0.90 is −23%). That may be drift or
+an interaction (with `debug = 0` each link is cheap, and merging removes links); the data here can't
+tell which.
 
 ## 1. Where the time goes
 
@@ -60,7 +67,7 @@ the incremental cache writes are the second largest item, and LLVM is only 3%.
 
 Two things I got wrong first, worth knowing: a host `~/.cargo/config.toml` beats the manifest's
 `[profile]`. This VM's was in "low-disk mode" (`incremental = false`, `jobs = 2`, `debug = 0`), which
-made my first edit numbers 7 minutes. `env.sh` sets the settings simee's manifest asks for. And a
+made my first edit numbers 7 minutes (88 s is right: about 5× too high). `env.sh` sets the settings simee's manifest asks for. And a
 `#!/bin/sh` wrapper silently loses `CARGO_BIN_EXE_<name>` for a binary with a hyphen in its name
 (dash drops variables whose names aren't valid shell identifiers), which breaks `env!` in tests
 with a misleading error; the wrapper is `bash`.
@@ -68,8 +75,9 @@ with a misleading error; the wrapper is `bash`.
 ## 2. Fewer links
 
 `merge-tests.py` moves each crate's `tests/*.rs` into `tests/it/` with a `tests/it/main.rs` of `mod`
-lines. On Linux that merged 11 crates (those with two or more files; 55 fewer executables: 168 to 113); with the examples skipped, 84 (4.0 GB against 7.0 GB). Edit loop: see
-the table; the gain is real but small, about 10% pooled over two sittings, not provable in one.
+lines. On Linux that merged 11 crates (those with two or more files; 55 fewer executables: 168 to 113); with the examples skipped, 84 (4.0 GB against 7.0 GB). Edit loop: merging and skipping examples
+together measured −10% (C). Each alone is within the drift (D, B), so −10% is the figure for both
+together, not for each, and it is unproven in one sitting.
 
 What it costs, found by doing it in a scratch clone:
 
@@ -88,7 +96,7 @@ What it costs, found by doing it in a scratch clone:
 - **Rebuild of a test edit:** one merged binary recompiles every test file of the crate when any
   one changes. Not measured here (the edit under test is in `sim-core`).
 - **Skipping examples** (`--lib --bins --tests`) is safe only if no test runs an example binary;
-  not checked in simee. It does nothing alone and 10% on top of the merge.
+  not checked in simee. No effect alone (B, within the drift); C's −10% is for the merge and this together.
 
 ## 3. Less work per edit
 
@@ -119,8 +127,8 @@ wrapper outside it can't know. So I stopped here and kept no skipping wrapper (n
 as there is nothing to compare against a clean build).
 
 **The ceiling.** If a dependent only had to be relinked, the edit would cost the 20 s lib of
-`sim-core` plus the 129 s of linking spread over 4 cores: about 52 s against 113 s, so **at most
-−50%**, computed from the phase table, not measured. Splitting `sim-core` into an interface crate and
+`sim-core` plus the 129 s of linking spread over 4 cores: about 52 s against 113 s, so **about
+−54%**, computed from the phase table, not measured. Splitting `sim-core` into an interface crate and
 an implementation crate would buy the same ceiling and more (an edit to a body in the implementation
 crate would not touch dependents of the interface), but only for code that moves behind a trait or a
 function pointer; I made no prototype of it.
@@ -129,19 +137,21 @@ function pointer; I made no prototype of it.
 
 Not measured: this VM has 4 vCPUs (`nproc`), the threshold was 8. #321 found no gain at 4.
 
-## 5. Recommendation, in order of measured gain
+## 5. Recommendation, in order of gain
 
-For simee (numbers: `sim-core` body edit; G = all three together, **−35%**):
+For simee (numbers: `sim-core` body edit; G = all three together, **−35%**). Items 1 and 2 are
+unproven one by one (within the 17% drift): confirm each with a rerun alternated with the baseline
+in one sitting before adopting it; only the three together (G) are beyond the drift.
 
-1. **`debug = 0` in the edit loop (−15%, executables 7.0 → 2.5 GB), or `split-debuginfo =
-   "unpacked"` in `[profile.dev]` (−11%, clean build −18% with n=1; backtraces keep `file:line`,
+1. **`debug = 0` in the edit loop (−15%, unproven; executables 7.0 → 2.5 GB), or `split-debuginfo =
+   "unpacked"` in `[profile.dev]` (−11%, unproven; clean build −18% with n=1; backtraces keep `file:line`,
    checked on a small binary).** Linking is a third of the time and the 168 executables average 42 MB (15 MB with `debug = 0`).
    Take `unpacked` as the default and `debug = 0` as an opt-in (`cargo --config`) for a local loop that doesn't read backtraces.
    Not measured: CI cache size with `.dwo` files, `unpacked` combined with the merge.
-2. **Merge the integration tests of the 11 crates with two or more** (−10% pooled), with the
-   follow-ups above (nextest ids, `ci-scope.py`, two scripts). Add `--lib --bins --tests` to the
-   local loop only after checking that no test runs an example (another −10% with the merge).
-3. **Wait for `-Zpublic-api-hash` and cargo's early cutoff** (ceiling −50%); revisit when
+2. **Merge the integration tests of the 11 crates with two or more** (−10% for the merge and
+   skipping examples together, unproven), with the follow-ups above (nextest ids, `ci-scope.py`,
+   two scripts). Add `--lib --bins --tests` only after checking that no test runs an example.
+3. **Wait for `-Zpublic-api-hash` and cargo's early cutoff** (ceiling about −54%); revisit when
    [rust#158844] lands on stable. Don't build a wrapper.
 
 For the template: nothing measured here applies directly: I didn't run these on the template, whose

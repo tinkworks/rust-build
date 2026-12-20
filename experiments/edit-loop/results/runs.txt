@@ -8,7 +8,7 @@ clean build, nextest --no-run, line-tables-only, 4 jobs ........ 599 (n=1)
 noop ........................................................... 1.84, 2.52 (n=2)
 
 A  baseline                                   88.06 | 98.37 95.63 88.06 86.28 87.02
-A' baseline, an earlier sitting (nextest cmd)  102.78 | 90.32 105.4 110.8 100.15
+A' baseline, an earlier sitting, 4 runs, cargo nextest run --workspace --no-run  102.78 | 90.32 105.4 110.8 100.15
 B  no examples (--lib --bins --tests)         92.44 | 78.46 100.07 98.44 92.44 89.55
 D  tests merged                               87.69 | 81.02 93.32 94.71 86.65 87.69
 D' tests merged, an earlier sitting            83.29 | 83.29 88.45 82.47 78.44 84.37
