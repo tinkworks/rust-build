@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Act as the App
-        uses: tinkworks/waaagh/actions/app-broker@be3f2464f9382b5caca9d5dabb05869e238033c1 # v0.1.2
+        uses: tinkworks/waaagh/actions/app-broker@202b64751f619e0e9d7607a348a2af188f425a4a # v0.1.4
         with:
           app-id: ${{ secrets.GH_APP_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
