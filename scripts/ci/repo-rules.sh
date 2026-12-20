@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks repo-rules.toml with the pinned repo-rules binary (scripts/ci/pinned-binary.sh). Compiles
+# Checks repo-rules.toml with the pinned repo-rules binary (`ci-setup tools path`). Compiles
 # nothing.
 #
 #   scripts/ci/repo-rules.sh [base]     base: the commit a ratchet compares with (default: HEAD^1)
@@ -9,15 +9,17 @@
 # The default suits CI (fetch-depth: 2): a pull request's merge commit against main, or a push
 # against the commit before it. Locally, pass `origin/main`.
 #
-# Nothing else checks most of these rules, so a download that fails after its retries fails the job,
-# like a wrong SHA-256, a broken rule and a rule that can't be checked. Rerun it.
+# Nothing else checks most of these rules, so a binary that can't be fetched or checked (a download that
+# fails after its retries, a wrong SHA-256) fails the job, like a broken rule and a rule that can't be
+# checked. Rerun it.
+#
+# What ci-setup has no command for, and this script keeps: the base (HEAD^1, or HEAD on a repository's
+# first commit) and the annotation.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/pinned-binary.sh tinkworks/repo-rules) || {
-  rc=$?
-  [[ $rc == 3 ]] || exit "$rc"
-  echo "::error title=repo-rules didn't run::could not download it, so no rule was checked: rerun this job"
+bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/ci-setup.sh tools path tinkworks/repo-rules) || {
+  echo "::error title=repo-rules didn't run::could not get or check it, so no rule was checked: rerun this job"
   exit 1
 }
 

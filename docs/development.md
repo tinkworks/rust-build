@@ -377,7 +377,7 @@ installs everything a session needs, and the versions match CI's:
   - nextest, deny, llvm-cov, typos, zizmor and the rest, through `cargo binstall`;
   - shellcheck, bun and cargo-binstall itself, as release tarballs checked against
     `ci/tools.sha256`;
-  - actionlint, the same way, through the script CI uses (`scripts/ci/actionlint.sh`).
+  - actionlint, the same way, through the command CI uses (`scripts/ci/ci-setup.sh tools install actionlint`).
 
 It then warms the caches with `cargo fetch`, `cargo check --all-targets` and
 `cargo nextest run --no-run`, so the first `cargo c` and `cargo t` don't start cold.

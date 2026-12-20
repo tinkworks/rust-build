@@ -1,9 +1,9 @@
-# Every tool CI and `make tools` install, at one version each. Read by scripts/ci/tools.sh: CI's
+# Every tool CI and `make tools` install, at one version each. Read by `ci-setup tools` (scripts/ci/ci-setup.sh): CI's
 # taiki-e/install-action steps, `make tools` (cargo binstall) and scripts/lint.sh all use these, so
 # a local run and CI run the same versions. Bump by hand: change the line, push, CI picks it up.
 # Pick versions taiki-e/install-action has a prebuilt binary for at its pinned commit (its
 # manifests/<tool>.json); for any other version it falls back to building or binstalling.
-# install-action doesn't ship actionlint: scripts/ci/actionlint.sh downloads its release.
+# install-action doesn't ship actionlint: `ci-setup tools install actionlint` downloads its release.
 # bun: the web workflows' BUN_VERSION must match (repo-rules.toml). strip:web
 # A tool our own scripts download as a tarball has its SHA-256 in ci/tools.sha256.
 # The formal checks (scripts/verify.sh, docs/verification.md) install their own: tla2tools.jar is
@@ -38,5 +38,5 @@ lock-rules             0.2.0     -
 one-unit               0.3.1     -
 release-plan           0.4.6     -
 repo-rules             0.5.1     -
-ci-setup               0.3.10    -
+ci-setup               0.3.11    -
 ci-verdict             0.4.3     -

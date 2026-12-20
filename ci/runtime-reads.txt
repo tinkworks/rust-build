@@ -13,13 +13,11 @@ ci/runtime-reads.txt # rb-classify reads these declarations
 .github/workflows/ci.yml
 ci/tools.sha256
 ci/tools.txt
-scripts/ci/actionlint.sh
 scripts/ci/flaky.sh
 scripts/ci/ci-setup.sh
 scripts/ci/stale-base.py
 scripts/ci/pinned-binary.sh
 scripts/ci/release-filter.sh
-scripts/ci/tools.sh
 scripts/ci/verdict.sh
 scripts/ci/vm-tools.sh
 scripts/cloud-env-setup.sh

@@ -9,7 +9,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-version=$("$root/scripts/ci/tools.sh" version ci-setup)
+version=$(awk '$1 == "ci-setup" { print $2; exit }' "$root/ci/tools.txt")
 if command -v ci-setup >/dev/null && [[ "$(ci-setup --version 2>/dev/null || true)" == "ci-setup $version" ]]; then
   exec ci-setup "$@"
 fi

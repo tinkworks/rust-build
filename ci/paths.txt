@@ -76,14 +76,12 @@ scripts/ci/release-filter.sh    rust release
 scripts/ci/verdict.sh           rust
 scripts/ci/ci-setup.sh          rust
 scripts/ci/pinned-binary.sh     rust
-scripts/ci/tools.sh             rust
 scripts/ci/flaky.sh             rust
 scripts/cross-clippy.sh         rust
 scripts/stub-cc.sh              rust
 # What a VM of the pool installs before a Rust job.
 scripts/ci/vm-tools.sh          rust
 scripts/cloud-env-setup.sh      rust
-scripts/ci/actionlint.sh        rust
 scripts/ci/stale-base.py        rust
 
 # What no Rust job runs or reads. `static` lints every script and runs their tests.

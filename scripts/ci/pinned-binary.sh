@@ -4,6 +4,9 @@
 #
 #   bin=$(scripts/ci/pinned-binary.sh owner/name)
 #
+# `ci-setup tools path` does the same for every tool but ci-setup itself, which can only fetch itself
+# through the action: this fetches it, and serves the callers that have not moved yet.
+#
 # Exit 3: the download failed after its retries. The caller decides whether that stops it.
 # Exit 1: no SHA-256 for this platform's archive, or a wrong one. Exit 2: no prebuilt binary.
 set -euo pipefail
@@ -20,7 +23,8 @@ esac
 
 sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
-version=$(scripts/ci/tools.sh version "$name")
+version=$(awk -v t="$name" '$1 == t { print $2; exit }' ci/tools.txt)
+[[ -n "$version" ]] || { echo "$name: not in ci/tools.txt" >&2; exit 1; }
 archive="$name-$target-v$version.tar.gz"
 want=$(awk -v n="$archive" '$2 == n { print $1 }' ci/tools.sha256)
 [[ -n "$want" ]] || { echo "$name: no SHA-256 for $archive in ci/tools.sha256" >&2; exit 1; }

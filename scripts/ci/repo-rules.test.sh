@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# repo-rules.sh against a fake `curl`: a failed download and a wrong SHA-256 fail,
-# the binary is downloaded once, its exit code is passed on, and the base is the commit before HEAD.
+# repo-rules.sh against a fake `ci-setup` and a fake binary: a binary that can't be fetched fails with an
+# annotation, its exit code is passed on, and the base is the commit before HEAD. Fetching and checking
+# the archive is ci-setup's own test. No network.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -8,63 +9,45 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/bin" "$tmp/repo/scripts/ci" "$tmp/repo/ci"
-cp "$here/repo-rules.sh" "$here/pinned-binary.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
-# The fake tool prints its arguments and exits with $FAKE_RC; the fake curl copies it to `-o`.
+cp "$here/repo-rules.sh" "$here/ci-setup.sh" "$tmp/repo/scripts/ci/"
+# The fake tool prints its arguments and exits with $FAKE_RC.
 printf '#!/bin/sh\necho "ran $*"\nexit "${FAKE_RC:-0}"\n' >"$tmp/repo-rules"
 chmod +x "$tmp/repo-rules"
-tar -czf "$tmp/archive.tar.gz" -C "$tmp" repo-rules
-cat >"$tmp/bin/curl" <<'EOF'
+# The fake ci-setup: `tools path` records PINNED_DIR and prints the fake tool, or fails.
+cat >"$tmp/bin/ci-setup" <<'EOF'
 #!/usr/bin/env bash
-echo x >>"$FAKE/downloads"
-[[ ! -e "$FAKE/offline" ]] || exit 6
-while [[ "$1" != -o ]]; do shift; done
-cp "$FAKE/archive.tar.gz" "$2"
+[[ "$1" != --version ]] || { echo "ci-setup 1.0.0"; exit 0; }
+[[ "$*" == "tools path tinkworks/repo-rules" ]] || { echo "unexpected: $*" >&2; exit 2; }
+echo "${PINNED_DIR-unset}" >>"$FAKE/pinned-dir"
+[[ ! -e "$FAKE/offline" ]] || { echo "ci-setup: tools: could not download" >&2; exit 1; }
+echo "$FAKE/repo-rules"
 EOF
-chmod +x "$tmp/bin/curl"
+chmod +x "$tmp/bin/ci-setup"
 export FAKE=$tmp PATH="$tmp/bin:$PATH"
-unset REPO_RULES_DIR # a caller's shared folder must not get the fakes
+unset REPO_RULES_DIR PINNED_DIR # a caller's shared folder must not get the fakes
 
 cd "$tmp/repo"
-sums() {
-  local t
-  for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
-    echo "$1  repo-rules-$t-v1.2.3.tar.gz"
-  done >ci/tools.sha256
-}
-echo "repo-rules 1.2.3" >ci/tools.txt
-hash=$(if command -v sha256sum >/dev/null; then sha256sum "$tmp/archive.tar.gz"; else shasum -a 256 "$tmp/archive.tar.gz"; fi)
-sums "${hash%% *}"
+echo "ci-setup 1.0.0" >ci/tools.txt
 git init -q
 commit() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "$1"; }
 commit first
 check() { scripts/ci/repo-rules.sh "$@" 2>&1; }
 
 touch "$tmp/offline"
-if out=$(check); then fail "a failed download passed: $out"; fi
-grep -q '^::error title=repo-rules' <<<"$out" || fail "a failed download gave no error: $out"
-rm "$tmp/offline" "$tmp/downloads"
+if out=$(check); then fail "a binary that can't be fetched passed: $out"; fi
+grep -q '^::error title=repo-rules' <<<"$out" || fail "a failed fetch gave no error: $out"
+rm "$tmp/offline"
 
 [[ "$(check)" == "ran check --base HEAD" ]] || fail "the first commit isn't compared with itself"
 commit second
 [[ "$(check)" == "ran check --base HEAD^1" ]] || fail "the default base isn't HEAD^1"
 [[ "$(check origin/main)" == "ran check --base origin/main" ]] || fail "the base argument is ignored"
-[[ "$(wc -l <"$tmp/downloads")" -eq 1 ]] || fail "downloaded more than once"
-# Copies of the repository share one binary through REPO_RULES_DIR, and keep none of their own.
-rm -r target
-for _ in 1 2; do
-  [[ "$(REPO_RULES_DIR=$tmp/shared check)" == "ran check --base HEAD^1" ]] || fail "REPO_RULES_DIR: the check didn't run"
-done
-[[ "$(wc -l <"$tmp/downloads")" -eq 2 ]] || fail "REPO_RULES_DIR: downloaded more than once"
-[[ -n "$(ls "$tmp/shared")" && ! -e target ]] || fail "REPO_RULES_DIR: the binary isn't kept there"
+# Copies of the repository share one binary through REPO_RULES_DIR.
+: >"$tmp/pinned-dir"
+REPO_RULES_DIR=$tmp/shared check >/dev/null
+[[ "$(cat "$tmp/pinned-dir")" == "$tmp/shared" ]] || fail "REPO_RULES_DIR isn't passed on as PINNED_DIR"
 for want in 1 2; do
   rc=0; FAKE_RC=$want check >/dev/null || rc=$?
   [[ $rc -eq $want ]] || fail "exit code $want came back as $rc"
 done
-
-sums 0000
-if out=$(check); then fail "a wrong SHA-256 passed"; fi
-grep -q 'expected 0000' <<<"$out" || fail "unexpected failure: $out"
-: >ci/tools.sha256
-if out=$(check); then fail "a missing SHA-256 passed"; fi
-grep -q 'no SHA-256' <<<"$out" || fail "unexpected failure: $out"
 echo "repo-rules.test.sh: ok"

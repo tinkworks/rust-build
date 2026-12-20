@@ -37,7 +37,7 @@ done
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export PATH="$CARGO_HOME/bin:$HOME/.local/bin:$PATH"
 bin="$CARGO_HOME/bin"
-version() { scripts/ci/tools.sh version "$1"; }
+version() { scripts/ci/ci-setup.sh tools version "$1"; }
 toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 # Every tool in ci/tools.txt that `cargo binstall` installs (a crate name, not "-"), but binstall
 # itself, which comes first from its own tarball.
@@ -121,7 +121,7 @@ binstall() {
 
 cargo_tools() {
   # shellcheck disable=SC2046 # one argument per tool@version
-  cargo binstall -y --locked --disable-telemetry --log-level warn $(scripts/ci/tools.sh binstall "${crates[@]}")
+  cargo binstall -y --locked --disable-telemetry --log-level warn $(scripts/ci/ci-setup.sh tools binstall "${crates[@]}")
 }
 
 shellcheck_bin() {
@@ -183,7 +183,7 @@ echo "== rust $toolchain"; rust || warn "rust $toolchain"
 echo "== cargo-binstall"; binstall || warn cargo-binstall
 echo "== cargo tools"; cargo_tools || warn "cargo tools"
 echo "== shellcheck"; shellcheck_bin || warn shellcheck
-echo "== actionlint"; scripts/ci/actionlint.sh "$bin" || warn actionlint
+echo "== actionlint"; scripts/ci/ci-setup.sh tools install --dir "$bin" actionlint || warn actionlint
 echo "== bun"; bun_bin || warn bun # strip:web
 echo "== low-disk mode"; low_disk || warn "low-disk mode"
 if $warm; then echo "== warm caches"; warm || warn "warm caches"; fi

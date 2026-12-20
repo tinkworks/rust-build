@@ -57,7 +57,7 @@ jobs:
         working-directory: fuzz
         run: rustup show active-toolchain || rustup toolchain install
       - id: tools
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-fuzz)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(scripts/ci/ci-setup.sh tools install-action cargo-fuzz)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}

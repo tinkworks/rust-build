@@ -85,6 +85,6 @@ jobs:
         run: scripts/verify.sh --require loom
       - name: Kani (every harness)
         run: |
-          cargo install --locked "kani-verifier@$(scripts/ci/tools.sh version kani-verifier)"
+          cargo install --locked "kani-verifier@$(scripts/ci/ci-setup.sh tools version kani-verifier)"
           cargo kani setup
           scripts/verify.sh --require kani

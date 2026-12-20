@@ -116,16 +116,10 @@ def main():
             shutil.rmtree(p)
         else:
             p.unlink()
-    # One level up, and the version read from ci/tools.txt without the template's tools.sh.
+    # One level up.
     binary = kept.pop("scripts/ci/pinned-binary.sh")
     binary = replace_once(binary, "bin=$(scripts/ci/pinned-binary.sh owner/name)", "bin=$(scripts/pinned-binary.sh owner/name)")
     binary = replace_once(binary, 'cd "$(dirname "$0")/../.."', 'cd "$(dirname "$0")/.."')
-    binary = replace_once(
-        binary,
-        'version=$(scripts/ci/tools.sh version "$name")\n',
-        'version=$(awk -v n="$name" \'$1 == n { print $2 }\' ci/tools.txt)\n'
-        '[[ -n "$version" ]] || { echo "$name: not in ci/tools.txt" >&2; exit 1; }\n',
-    )
     written["scripts/pinned-binary.sh"] = binary
     for rel, text in {**kept, **written}.items():
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)

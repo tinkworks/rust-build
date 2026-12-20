@@ -84,6 +84,7 @@ jobs:
       prerelease: ${{ steps.v.outputs.prerelease }}
       retention: ${{ steps.v.outputs.retention }}
       license: ${{ steps.license.outputs.spdx }}
+      cyclonedx: ${{ steps.cyclonedx.outputs.list }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,6 +106,10 @@ jobs:
       - name: License
         id: license
         run: echo "spdx=$(bash scripts/release/license.sh)" >> "$GITHUB_OUTPUT"
+      # The build matrix has a Windows leg, which ci-setup has no binary for: the pinned version is read here.
+      - name: Pinned cargo-cyclonedx
+        id: cyclonedx
+        run: echo "list=$(scripts/ci/ci-setup.sh tools install-action cargo-cyclonedx)" >> "$GITHUB_OUTPUT"
       # One-time setup (crates on crates.io, environments), before anything builds: an error for a
       # release, a warning on a dry run (the release PR), so it shows before the merge.
       - name: Release setup
@@ -206,7 +211,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install musl-tools
         if: matrix.musl
-        run: scripts/ci/apt-install.sh musl-tools
+        run: scripts/ci/ci-setup.sh apt musl-tools
       - name: Build
         env:
           # ring's C/asm for musl targets.
@@ -221,13 +226,10 @@ jobs:
       - name: unzip for install-action
         if: runner.os == 'Windows'
         run: command -v unzip || choco install unzip --no-progress -y
-      - id: tools
-        shell: bash
-        # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-cyclonedx)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: ${{ steps.tools.outputs.list }}
+          # Pinned in ci/tools.txt (one version for CI and `make tools`), read by `verify`.
+          tool: ${{ needs.verify.outputs.cyclonedx }}
       - name: SBOM (CycloneDX, this target's dependency graph)
         run: |
           set -euo pipefail
@@ -274,7 +276,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install Rune's Linux build deps
         if: runner.os == 'Linux'
-        run: scripts/ci/apt-install.sh libxkbcommon-dev libwayland-dev
+        run: scripts/ci/ci-setup.sh apt libxkbcommon-dev libwayland-dev
       # --locked here (unlike desktop.yml): a stale desktop/Cargo.lock must fail the release.
       - name: Build
         working-directory: desktop
@@ -424,7 +426,7 @@ jobs:
           path: dist
       - name: Install a display and software Vulkan
         if: runner.os == 'Linux'
-        run: scripts/ci/apt-install.sh xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
+        run: scripts/ci/ci-setup.sh apt xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
       - name: Launch and wait for Rune's ready receipt
         env:
           TARGET: ${{ matrix.target }}
@@ -757,7 +759,7 @@ jobs:
       - id: tools
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: ${{ steps.tools.outputs.list }}
