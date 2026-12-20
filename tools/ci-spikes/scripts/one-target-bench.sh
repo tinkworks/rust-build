@@ -41,7 +41,7 @@ file=$1 crate=$2
 shift 2
 pids=()
 rustfmt --check --edition 2024 "$file" & pids+=($!)
-scripts/check-unsafe.sh & pids+=($!)
+"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe & pids+=($!)
 CARGO_TARGET_DIR=target/lint cargo clippy -q -p "$crate" --all-targets -- -D warnings & pids+=($!)
 cargo test -q -p "$crate" "$@" & pids+=($!)
 status=0

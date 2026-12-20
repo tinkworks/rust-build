@@ -469,10 +469,10 @@ with a SHA-256 check, its version in `ci/tools.txt`.
 `scripts/lint.sh` (`make lint-scripts`, CI job `static`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
 above (offline: the online audits can't read private action repositories), and the scripts' own
-`*.test.sh`. Relative links in every tracked `*.md` (the file exists and the `#anchor` is a heading
+`*.test.sh`. Relative links in every tracked `*.md` that isn't a symlink (the file exists and the `#anchor` is a heading
 there; no fetching, so a flaky site can't fail a PR) are the rule `links` of `repo-rules.toml`, and
 `unsafe` outside the boundary crates, with their lints, is its rule `unsafe`
-(`scripts/repo-rules-config.test.sh` plants a violation of each). Locally a missing
+(`scripts/repo-rules-config.test.sh` plants a violation of each). A symlinked `.md` is not read: the template's 14 `LICENSE-FSL.md` links all point at the root file, which is checked; a good link to a symlink is reported as missing ([tinkworks/repo-rules#55](https://github.com/tinkworks/repo-rules/issues/55)). A project with no `.md` at all gets exit 2 from the rule. Locally a missing
 tool is skipped; CI passes `--require`. Not adopted: shfmt (a style-only rewrite of every script)
 and yamllint (actionlint already parses every workflow).
 

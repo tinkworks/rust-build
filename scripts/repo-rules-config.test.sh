@@ -82,11 +82,11 @@ for lint in rust::unsafe_op_in_unsafe_fn clippy::undocumented_unsafe_blocks clip
   printf '\n[package.metadata]\n%s = "deny"\n' "$name" >>crates/edge/Cargo.toml
   bad "$name in metadata" "must set $name"
   reset
-  sed -i "s/^$name = .*/$name = \"warn\"/" crates/edge/Cargo.toml
+  sed -i.bak "s/^$name = .*/$name = \"warn\"/" crates/edge/Cargo.toml
   bad "$name = warn" "must set $name"
 done
 reset
-sed -i 's/priority = 1/priority = -1/' crates/edge/Cargo.toml
+sed -i.bak 's/priority = 1/priority = -1/' crates/edge/Cargo.toml
 bad "a priority a lint group overrides" "must set multiple_unsafe_ops_per_block"
 printf '[lints]\nworkspace = true\n' >crates/edge/Cargo.toml
 bad "workspace lints" "must set undocumented_unsafe_blocks"
@@ -184,7 +184,7 @@ out=$(run) && fail "broken links passed"
 [[ "$(grep -c '\[links\]' <<<"$out")" == 2 ]] || fail "expected two broken links: $out"
 grep -qF 'README.md:13: [links] docs/missing.md: no such file' <<<"$out" || fail "the missing file: $out"
 grep -qF 'README.md:13: [links] docs/guide.md#nope: no heading #nope in docs/guide.md' <<<"$out" || fail "the missing heading: $out"
-sed -i '/^Bad:/d' README.md
+sed -i.bak '/^Bad:/d' README.md
 ok "good links, a fragment from the root and the changelog README from its directory"
 
 echo "repo-rules-config.test.sh: ok"

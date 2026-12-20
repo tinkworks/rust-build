@@ -60,7 +60,8 @@ boundary = { lints = [
 ] }
 
 # Offline: files and #anchors only, so a flaky site can't fail a PR. A changelog fragment is read
-# from the root, where release folds it into CHANGELOG.md.
+# from the root, where release folds it into CHANGELOG.md. A symlinked .md is not read, and a
+# project with no .md at all gets exit 2 ("matches no file"): drop this rule there.
 [[link]]
 id = "links"
 why = "fix the link, or the heading it points at"
