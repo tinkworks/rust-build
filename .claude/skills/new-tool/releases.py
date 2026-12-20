@@ -47,6 +47,7 @@ TOOLS = (
     "tinkworks/ci-setup",
     "tinkworks/ci-verdict",
     "tinkworks/lock-rules",
+    "tinkworks/nagz",
     "tinkworks/one-unit",
     "tinkworks/release-plan",
     "tinkworks/repo-rules",
