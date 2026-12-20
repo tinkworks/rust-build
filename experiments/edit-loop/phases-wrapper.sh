@@ -16,7 +16,7 @@ prev=
 for a in "$@"; do
   [[ $prev == --crate-name ]] && name=$a
   [[ $prev == --crate-type ]] && kind=$a
-  [ "$a" = --test ] && kind=test
+  [ "$a" = --test ] && kind="test"
   prev=$a
 done
 tmp=$(mktemp "$dir/.rustc.XXXXXX")
