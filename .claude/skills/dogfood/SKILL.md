@@ -134,7 +134,7 @@ release doesn't:
 3. Adopt a tool only by a released version; until it has one, work on something else. Run it beside what
    it replaces until both agree on real changes, then delete the old one.
 4. Measure before and after (AGENTS.md, "Benchmarks and public docs").
-5. `cargo c && cargo lint && cargo t`, push, and open the pull request with `<!-- dogfood-pr -->` in its
+5. `cargo lint && cargo t`, push, and open the pull request with `<!-- dogfood-pr -->` in its
    description.
 
 ## 5. Merge
