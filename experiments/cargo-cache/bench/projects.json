@@ -1,0 +1,92 @@
+{
+  "mek": {
+    "repo": "https://github.com/tinkworks/mek",
+    "base": "7f9d26b92d0b413f1e8a43dbbea3cff969aa2c46",
+    "env": {
+      "CARGO_INCREMENTAL": "0",
+      "RUST_BACKTRACE": "short"
+    },
+    "jobs": {
+      "rust": [
+        {
+          "name": "clippy",
+          "cmd": "cargo clippy --locked --all-targets --profile ci -- -D warnings"
+        },
+        {
+          "name": "clippy-all-features",
+          "cmd": "cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings"
+        },
+        {
+          "name": "doc",
+          "cmd": "cargo doc --locked --workspace --no-deps --all-features --profile ci",
+          "env": {
+            "RUSTDOCFLAGS": "-D warnings"
+          }
+        },
+        {
+          "name": "test-build",
+          "cmd": "cargo nextest run --locked --workspace --features mek/full --cargo-profile ci --profile ci --no-run"
+        }
+      ]
+    },
+    "profile": "ci",
+    "trim_today": "cargo clean --workspace --profile ci && rm -rf {target}/doc {target}/tmp {target}/nextest",
+    "bumps": [
+      [
+        "rustls",
+        "0.23.49"
+      ],
+      [
+        "libc",
+        "0.2.192"
+      ]
+    ],
+    "edits": {
+      "rust": {
+        "leaf": "crates/mek-classify/src/lib.rs",
+        "central": "crates/mek-core/src/lib.rs"
+      }
+    }
+  },
+  "simee": {
+    "repo": "https://github.com/auto-mobile-oss/simee",
+    "base": "c9192f67c9e22b82c65fa48b077e97ab65a26d54",
+    "env": {
+      "CARGO_INCREMENTAL": "0",
+      "RUST_BACKTRACE": "short"
+    },
+    "jobs": {
+      "lint": [
+        {
+          "name": "clippy",
+          "cmd": "cargo clippy --locked --all-targets --profile ci -- -D warnings"
+        },
+        {
+          "name": "doc",
+          "cmd": "cargo doc --locked --workspace --no-deps --profile ci",
+          "env": {
+            "RUSTDOCFLAGS": "-D warnings"
+          }
+        }
+      ],
+      "linux": [
+        {
+          "name": "test-build",
+          "cmd": "cargo nextest run --locked -p simee-encode -p simee-camera -p simee-netshape -p simee-mcp -p simee-api -p simee --features simee/openh264,simee/hevc,simee/vp9,simee/av1 --cargo-profile ci --no-run"
+        }
+      ]
+    },
+    "profile": "ci",
+    "bumps": [],
+    "edits": {
+      "lint": {
+        "leaf": "crates/sim-aap/src/lib.rs",
+        "central": "crates/sim-core/src/lib.rs"
+      },
+      "linux": {
+        "leaf": "apps/simee/src/main.rs",
+        "central": "crates/sim-core/src/lib.rs"
+      }
+    }
+  }
+}
