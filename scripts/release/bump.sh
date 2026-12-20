@@ -22,7 +22,7 @@ if [[ -f CHANGELOG.md ]] && grep -q '^## \[Unreleased\]' CHANGELOG.md; then
   perl -0pi -e 's/^## \[Unreleased\]\n/## [Unreleased]\n\n## ['"$new"'] - '"$(date -u +%F)"'\n/m' CHANGELOG.md
 fi
 
-cargo c && cargo lint && cargo t
+cargo lint && cargo t
 (cd desktop && cargo check --locked) # strip:desktop
 
 git commit -qam "Release v$new"

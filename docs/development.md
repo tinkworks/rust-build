@@ -1,7 +1,8 @@
 # Development
 
 The everyday commands are in the [README](../README.md#the-fast-loop) and
-[AGENTS.md](../AGENTS.md#build--validate). This page covers setups beyond one checkout.
+[AGENTS.md](../AGENTS.md#build--validate). This page covers setups beyond one checkout. What the compiler, its backend and the linker cost
+on a large workspace is in [compiler-backend.md](compiler-backend.md).
 
 ## Working in several worktrees
 

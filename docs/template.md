@@ -50,7 +50,7 @@ an error). A second run changes nothing. Links to other repositories it can't kn
 Then check and commit:
 
 ```bash
-cargo c && cargo lint && cargo t
+cargo lint && cargo t
 git add -A && git commit -m "Rename from the template"
 ```
 
