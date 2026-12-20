@@ -138,7 +138,7 @@ cross-compiling.
 that the tree is clean, on `main` and level with `origin/main`, and that the tag doesn't exist
 (tags are immutable). It then rewrites `workspace.package.version` and the desktop `[package]`
 version, refreshes both lockfiles with `cargo metadata`, optionally turns `## [Unreleased]` in
-`CHANGELOG.md` into `## [X.Y.Z] - date`, runs `cargo c && cargo lint && cargo t` and
+`CHANGELOG.md` into `## [X.Y.Z] - date`, runs `cargo lint` and `cargo t`, and
 `cd desktop && cargo check --locked`, commits `Release vX.Y.Z`, creates an annotated tag, and
 with `--push` runs `git push --atomic origin main vX.Y.Z`. CI and the release start together, and
 the release waits for CI.
@@ -1078,7 +1078,8 @@ if [[ -f CHANGELOG.md ]] && grep -q '^## \[Unreleased\]' CHANGELOG.md; then
   perl -0pi -e 's/^## \[Unreleased\]\n/## [Unreleased]\n\n## ['"$new"'] - '"$(date -u +%F)"'\n/m' CHANGELOG.md
 fi
 
-cargo c && cargo lint && cargo t
+cargo lint
+cargo t
 (cd desktop && cargo check --locked)
 
 git commit -qam "Release v$new"

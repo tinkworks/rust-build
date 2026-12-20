@@ -123,7 +123,7 @@ make web-e2e                 # web: Playwright + axe against rb serve --features
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
-After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
+After any change: `cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
 
 ## Unsafe boundaries
 
