@@ -14,7 +14,7 @@
 # The build goes to a new directory inside ${BENCH_TARGET_DIR:-${TMPDIR:-/tmp}}: only that one is deleted.
 # Needs hyperfine (>= 1.20) and git; the two files must be tracked and unmodified.
 set -euo pipefail
-(($# >= 3)) || { sed -n 2,16p "$0" >&2; exit 2; }
+(($# >= 3)) || { sed -n 2,15p "$0" >&2; exit 2; }
 label=$1
 shift
 vars=()
