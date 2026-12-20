@@ -22,7 +22,9 @@ if [[ -f CHANGELOG.md ]] && grep -q '^## \[Unreleased\]' CHANGELOG.md; then
   perl -0pi -e 's/^## \[Unreleased\]\n/## [Unreleased]\n\n## ['"$new"'] - '"$(date -u +%F)"'\n/m' CHANGELOG.md
 fi
 
-cargo lint && cargo t
+# On lines of their own: in `a && b`, `set -e` doesn't stop when `a` fails.
+cargo lint
+cargo t
 (cd desktop && cargo check --locked) # strip:desktop
 
 git commit -qam "Release v$new"

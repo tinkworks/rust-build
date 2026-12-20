@@ -18,9 +18,9 @@ simee. simee's macOS-only crates gate themselves out on Linux, so this is the Li
 | Newer stable toolchain, 1.99.1 → 1.100.1 | Core edit 73.4 s → 61.3 s; clean 394.9 s → 416.0 s (J2, J6) | yes | The template already pins 1.100.1. For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
 | One integration-test binary per crate | 28 binaries → 1: edit loop 4.95 s → 3.65 s, clean 69.0 s → 58.6 s, `target/debug` 1,436 → 697 MB (J16) | yes | The template already keeps one (`apps/rb/tests/e2e.rs`). For simee: [pull request](https://github.com/auto-mobile-oss/simee/pull/4595) |
 | wild linker | Core edit 72.4 s → 67.1 s, leaf edit 11.5 s → 9.5 s (J3); the template 4.27 s → 4.12 s (J4) | yes | Not applied: inside the spread on the template. For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
-| mold 3.0.0 | Slower than rust-lld on simee (78.2 s against 72.4 s, J3) and the template (J4) | yes | No |
+| mold 3.0.0 | Slower than rust-lld on simee (78.2 s against 72.4 s, J3); the same on the template, through clang (4.53 s against 4.64 s, ranges overlap, J4) | yes | No |
 | `lto = "off"` in dev | No change (J5) | yes | No |
-| Cranelift backend | Clean test build 395.5 s → 302.5 s (−24%), 250.9 s everywhere; editing no faster; tests run 14% slower; 20 tests fail without a fallback (J9 to J11) | nightly | [Owner decision](https://github.com/tinkworks/rust-build/issues/321) |
+| Cranelift backend | Clean test build −17% alternated with LLVM (306.6 s against 368.8 s), −24% not alternated (302.5 s against 395.5 s); 250.9 s everywhere, not alternated; editing no faster; tests run 14% slower; 20 tests fail without a fallback (J9 to J11) | nightly | [Owner decision](https://github.com/tinkworks/rust-build/issues/321) |
 | Nightly rustc, any flags | Core edit 73.4 s → 54.7 s, but stable 1.100.1 gets 61.3 s of that (J6, J7) | nightly | Owner decision |
 | `-Zthreads` (parallel frontend) | No win on 4 vCPUs; clean 9% slower at 4 threads (J8) | nightly | No, on a 4-core machine |
 | `-Zshare-generics=y` | Clean −6% when alternated with the control, edits unchanged (J12) | nightly | Within the host's drift: unproven |
@@ -65,7 +65,8 @@ tests. So back-end speedups (Cranelift) help the clean build and a linker helps 
 "cranelift"` in a profile) replaces LLVM's code generation. On simee:
 
 - Every crate on Cranelift: the whole workspace builds with no error. A clean test build takes
-  250.9 s against 395.5 s for the same nightly with LLVM (J10, J7): −37%.
+  250.9 s against 395.5 s for the same nightly with LLVM (J10, J7): −37%, from builds that weren't
+  alternated, so the host's drift is in it.
 - The tests don't all pass: **20 of 12,695** fail. Most are tests of a panic (`a_panicking_*`,
   `a_call_that_panics_*`, a poisoned lock, a decoder that panics, a panic unwinding past a child
   process); two in the `emu` binary are about a forced exit. A panic that is caught in LLVM-built
@@ -73,8 +74,9 @@ tests. So back-end speedups (Cranelift) help the clean build and a linker helps 
 - `[profile.dev.package.X] codegen-backend = "llvm"` fixes it per package. The 11 packages whose
   tests failed (`simee-api`, `simee-api-core`, `simee-api-stream`, `simee-android`, `simee-body`,
   `simee-camera`, `simee-core`, `simee-emu`, `simee-mcp`, `simee-netshape`, `simee-recording`) go
-  back to LLVM, and then **all 12,695 tests pass**. The clean build is then 302.5 s, 24% under
-  LLVM (J9). Two of the three heaviest crates, `simee-core` and `simee-api`, are in that list,
+  back to LLVM, and then **all 12,695 tests pass**. The clean build is then 17%
+  under LLVM: 306.6 s against 368.8 s, the means of two builds each, alternated (J9). The medians of
+  the builds that weren't alternated, 302.5 s and 395.5 s, say 24%. Two of the three heaviest crates, `simee-core` and `simee-api`, are in that list,
   which is why the fallback gives back a third of the gain.
 - Editing is not faster: a core edit is 55.6 s with the fallback and 52.9 s everywhere, against
   54.7 s for LLVM (J7, J9, J10), because that build is the frontend and the links.
@@ -87,9 +89,9 @@ tests. So back-end speedups (Cranelift) help the clean build and a linker helps 
 
 The 20 failing tests are a ready conformance list for any Cranelift backend that wants to be a
 drop-in. tinkworks/brrrlift is the owner's own Cranelift backend (exploration in
-tinkworks/mek#359), public and still empty when this was written; this study didn't touch it. The
-clean-build and unwinding numbers above are the bar it starts from: 24% on a mixed workspace with
-the fallback, 37% without it, and the unwinding tests as the first correctness target.
+tinkworks/mek#359), public; this study didn't touch it. The
+clean-build and unwinding numbers above are the bar it starts from: 17% on a mixed workspace with
+the fallback, up to 37% without it (not alternated), and the unwinding tests as the first correctness target.
 
 The cost and the decision are in the [owner decision](https://github.com/tinkworks/rust-build/issues/321).
 
@@ -157,7 +159,7 @@ machine with idle cores while one big crate compiles might gain; this one doesn'
 ## Linkers (J3, J4)
 
 Linking is 36% of the CPU time of a `sim-core` edit (J1), so this is the item with a lever on
-editing. rust-lld is the default on x86_64 Linux. Called through clang:
+editing. rust-lld is the default on x86_64 Linux. mold and wild are called through clang, the default through gcc:
 
 | Linker | simee core edit | simee leaf edit | template `rb-core` edit |
 | --- | --- | --- | --- |
@@ -252,6 +254,6 @@ every figure above. A GUI workspace of its own was not measured.
 ## Sources
 
 - [Rust blog, 2026-11-16: the parallel frontend on nightly](https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/): 2 threads by default, scaling expectations, memory.
-- [Rust project goals 2026: improve rustc_codegen_cranelift performance](https://goals.rust-lang.org/2026/improve-cg_clif-performance.html) and [Fast Builds](https://goals.rust-lang.org/2026/roadmap-fast-builds.html): the Cranelift and wild plans, the reported 5 to 30% range this study's 24 to 37% sits above.
+- [Rust project goals 2026: improve rustc_codegen_cranelift performance](https://goals.rust-lang.org/2026/improve-cg_clif-performance.html) and [Fast Builds](https://goals.rust-lang.org/2026/roadmap-fast-builds.html): the Cranelift and wild plans, the reported 5 to 30% range which this study's 17% is inside.
 - [Cargo unstable features](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html): `codegen-backend` and `hint-mostly-unused`.
 - [#31](https://github.com/tinkworks/rust-build/issues/31): the measurement method this follows.
