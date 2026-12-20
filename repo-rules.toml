@@ -42,7 +42,8 @@ files = ["{apps,crates,desktop}/**/*.rs"]
 pattern = 'env!\("CARGO_MANIFEST_DIR"\)'
 
 # `unsafe` and `unsafe_code` opt-outs. `allow` is the one list of the boundary crates, one crate per
-# entry; scripts/check-unsafe.sh runs this rule and checks that each listed crate sets the boundary lints.
+# entry; `boundary` makes repo-rules check that each listed crate exists, uses `unsafe` and sets the
+# boundary lints (docs/unsafe-boundaries.md).
 [[forbid]]
 id = "unsafe"
 why = "move the unsafe into a boundary crate, listed in this rule's allow (docs/unsafe-boundaries.md)"
@@ -52,6 +53,19 @@ unless = '^\s*(#!\[forbid\(unsafe_code\)\]\s*(//.*)?|unsafe_code\s*=\s*"forbid"\
 allow = [
     { files = "crates/rb-boundary-example/**", why = "template example: a `MaybeUninit` byte ring buffer" }, # strip:boundary-example
 ]
+boundary = { lints = [
+    "clippy::multiple_unsafe_ops_per_block",
+    "clippy::undocumented_unsafe_blocks",
+    "rust::unsafe_op_in_unsafe_fn",
+] }
+
+# Offline: files and #anchors only, so a flaky site can't fail a PR. A changelog fragment is read
+# from the root, where release folds it into CHANGELOG.md. A symlinked .md is not read, and a
+# project with no .md at all gets exit 2 ("matches no file"): drop this rule there.
+[[link]]
+id = "links"
+why = "fix the link, or the heading it points at"
+files = ["**/*.md"]
 
 [[agree]]
 id = "internal-pins"

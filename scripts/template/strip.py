@@ -106,7 +106,7 @@ COMPONENTS = {
     ),
     "boundary-example": Component(
         summary="crates/rb-boundary-example (the compiled unsafe-boundary example) and the Miri "
-        "workflow that tests it; scripts/check-unsafe.sh then allows `unsafe` nowhere",
+        "workflow that tests it; repo-rules.toml then allows `unsafe` nowhere",
         paths=(
             "crates/rb-boundary-example",
             ".github/workflows/miri.yml",

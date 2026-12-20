@@ -87,7 +87,6 @@ scripts/ci/actionlint.sh        rust
 scripts/ci/stale-base.py        rust
 
 # What no Rust job runs or reads. `static` lints every script and runs their tests.
-scripts/check-unsafe.sh         unsafe
 scripts/prepush.sh              prepush
 scripts/prepush.test.sh         prepush
 scripts/install-hooks.sh        prepush

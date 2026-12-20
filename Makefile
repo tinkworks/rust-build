@@ -33,7 +33,7 @@ deny:             ## dependency policy: duplicates, banned crates, advisories, l
 	cargo deny check
 
 unsafe:           ## unsafe only in the boundary crates repo-rules.toml lists
-	scripts/check-unsafe.sh
+	"$$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe
 
 ci:               ## CI's commands, fastest first (coverage, integration, cross-target clippy stay in CI); `scripts/prepush.sh` alone runs only what your change affects
 	scripts/prepush.sh --all

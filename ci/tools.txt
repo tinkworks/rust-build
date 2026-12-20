@@ -37,6 +37,6 @@ kani-verifier          0.68.0    -
 lock-rules             0.2.0     -
 one-unit               0.3.1     -
 release-plan           0.4.6     -
-repo-rules             0.2.0     -
+repo-rules             0.5.1     -
 ci-setup               0.3.10    -
 ci-verdict             0.4.3     -

@@ -62,7 +62,8 @@ step_cmd() {
     affected) affected_cmd ;;
     # --all only: its findings depend on the installed tools' versions (pins: ci/tools.txt).
     lint-scripts) echo "scripts/lint.sh" ;;
-    unsafe) echo "scripts/check-unsafe.sh" ;;
+    # The rule `unsafe` of repo-rules.toml alone, which `repo-rules` also runs.
+    unsafe) echo '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe' ;;
     repo-rules) echo "scripts/ci/repo-rules.sh ${PREPUSH_BASE:-origin/main}" ;;
     lock-rules) echo "scripts/ci/lock-rules.sh ${PREPUSH_BASE:-origin/main}" ;;
     deny) echo "cargo deny --locked check" ;;
@@ -89,7 +90,7 @@ static_checks() {
   case "$1" in
     fmt | unsafe | repo-rules | lock-rules | deny | shear) echo "$1" ;;
     fmt-desktop) echo "$1" ;; # strip:desktop
-    lint-scripts) echo "actionlint shellcheck typos zizmor links scripts" ;;
+    lint-scripts) echo "actionlint shellcheck typos zizmor scripts" ;;
     *) echo "-" ;;
   esac
 }
@@ -103,16 +104,9 @@ step_missing() {
     affected)
       "$PREPUSH_DIR/ci/pinned-binary.sh" tinkworks/one-unit >/dev/null 2>&1 ||
         echo "one-unit not available: scripts/ci/pinned-binary.sh tinkworks/one-unit" ;;
-    unsafe)
-      if ! python3 -c 'import tomllib' 2>/dev/null; then
-        echo "needs python 3.11 or newer on PATH"
-      else
-        # CI still checks it. Any other failure is the step's own to report.
-        "$PREPUSH_DIR/ci/pinned-binary.sh" tinkworks/repo-rules 2>&1 | grep 'no prebuilt binary' || true
-      fi ;;
     # CI still checks them. Any other failure is the step's own to report. (The repositories are
     # spelled out: scripts/template/init.py keeps only those it knows.)
-    repo-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" tinkworks/repo-rules 2>&1 | grep 'no prebuilt binary' || true ;;
+    unsafe | repo-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" tinkworks/repo-rules 2>&1 | grep 'no prebuilt binary' || true ;;
     lock-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" tinkworks/lock-rules 2>&1 | grep 'no prebuilt binary' || true ;;
     shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: cargo binstall cargo-shear" ;;
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;; # strip:web

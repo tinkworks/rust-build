@@ -58,10 +58,9 @@ expect_plan "repo-rules lock-rules deny shear test" normal deny.toml
 expect_plan "repo-rules web" normal web/src/routes/index.tsx # strip:web
 expect_plan "fmt-desktop unsafe repo-rules test desktop-clippy desktop-test" normal desktop/src/view.rs # strip:desktop
 
-# The unsafe-boundary list (repo-rules.toml) and its checker plan the unsafe check. No test reads
-# either, so the tests don't run.
+# The unsafe-boundary list (repo-rules.toml) plans the unsafe check. No test reads it, so the tests
+# don't run.
 expect_plan "unsafe repo-rules" normal repo-rules.toml
-expect_plan "unsafe repo-rules" normal scripts/check-unsafe.sh
 
 # Without a prebuilt repo-rules for the machine, the unsafe step says so and is skipped.
 intel=$(mktemp -d)
@@ -69,7 +68,7 @@ printf '#!/bin/sh\nif [ "$1" = -m ]; then echo x86_64; else echo Darwin; fi\n' >
 chmod +x "$intel/uname"
 out="$(PATH="$intel:$PATH" step_missing unsafe)"
 rm -rf "$intel"
-[[ "$out" == *"no prebuilt binary"* || "$out" == *"needs python"* ]] || fail "unsafe isn't skipped on an Intel Mac: $out"
+[[ "$out" == *"no prebuilt binary"* ]] || fail "unsafe isn't skipped on an Intel Mac: $out"
 
 # When ci-verdict can't answer (a broken config or no binary), the plan is everything, never
 # nothing.

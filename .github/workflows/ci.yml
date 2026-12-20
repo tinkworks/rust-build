@@ -107,13 +107,14 @@ jobs:
           checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
           # strip:desktop end
           # `unsafe` only in the boundary crates repo-rules.toml lists, under their lints (docs/unsafe-boundaries.md).
-          checks+=(unsafe scripts/check-unsafe.sh)
+          # shellcheck disable=SC2016 # the command is expanded by the check's own shell
+          checks+=(unsafe '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe')
           # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
           checks+=(repo-rules scripts/ci/repo-rules.sh)
           # What the change did to Cargo.lock, with a pinned binary.
           checks+=(lock-rules scripts/ci/lock-rules.sh)
-          # Workflows, shell scripts and their tests, spelling, workflow security, Markdown links.
-          for check in actionlint shellcheck typos zizmor links scripts; do
+          # Workflows, shell scripts and their tests, spelling, workflow security.
+          for check in actionlint shellcheck typos zizmor scripts; do
             checks+=("$check" "scripts/lint.sh --require $check")
           done
           # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec
