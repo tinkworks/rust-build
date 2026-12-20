@@ -93,6 +93,56 @@ the fallback, 37% without it, and the unwinding tests as the first correctness t
 
 The cost and the decision are in the [owner decision](https://github.com/tinkworks/rust-build/issues/321).
 
+### What failed or was missing with upstream `rustc_codegen_cranelift` on simee
+
+For tinkworks/brrrlift (exploration: tinkworks/mek#359). Upstream here is the nightly's
+`rustc-codegen-cranelift-preview` component, 1.103.0-nightly (2026-12-18), on x86_64 Linux.
+
+- **Compile failures: none.** `cargo build --workspace --all-targets --keep-going` built all 53
+  packages with default features (the whole dependency tree, build scripts and proc macros
+  included, which cargo builds for the host with LLVM regardless; the C builds such as
+  `aws-lc-sys` use `cc`). No ICE, no unsupported-intrinsic or SIMD error: the SIMD users in the
+  tree (`simdutf8`, `multiversion`, `encoding_rs`, `crc32fast`, `zlib-rs`) compiled. Not built:
+  `--all-features`, and the `feature` combinations simee's CI uses beyond the default.
+- **Run-time failures: 20 of 12,695 tests**, listed below, all in packages whose tests catch or
+  survive a panic or check a forced exit. Panic unwinding is the gap; nothing else differed.
+- **Inline assembly:** the one `asm!` user in the workspace, `emu-hvf/src/ffi.rs`, is macOS
+  aarch64 code that Linux doesn't build, so it is untested. Same for the hypervisor crates and
+  everything gated `#![cfg(target_os = "macos")]`.
+- **aarch64 and macOS:** not measured at all. Upstream's component on this nightly lists only
+  x86_64 Linux as installed here; whether `aarch64-apple-darwin` has the component, and how its
+  Mach-O output and unwinding behave, needs a Mac.
+- **Stable availability: none.** `rustup component list --toolchain 1.100.1` has no Cranelift
+  component, and stable cargo refuses `codegen-backend` in a manifest or a profile of
+  `.cargo/config.toml` (see above). It takes `cargo +nightly`, `[unstable] codegen-backend = true`
+  (or `CARGO_UNSTABLE_CODEGEN_BACKEND=true` under nextest, which calls cargo itself and drops
+  `-Zcodegen-backend`) and a profile key.
+- **Incremental and debuginfo:** incremental builds worked (the core-edit rows); the dev profile's
+  `line-tables-only` debuginfo built, but whether the resulting backtraces and line tables are
+  right was not checked.
+- **Opt-level:** ignored by Cranelift, so simee's per-package `opt-level` overrides (the hot-path
+  crates at 2 or 3) run unoptimized-quality code in a Cranelift build; the tests that passed did
+  so inside their time budgets, and the whole test run was 14% slower (J11).
+
+The 20 failing tests (package, test): `simee-android` `logcat::tests::a_panic_unwinding_kills_the_child`;
+`simee-api` `device_queue::tests::a_panicking_call_releases_its_ticket`,
+`journal::tests::the_revert_flag_clears_when_a_revert_panics`,
+`scene_record::tests::a_panicking_take_clears_its_slot`; `simee-api-core`
+`params::tests::bytes_go_beside_the_result_only_while_a_caller_takes_them`,
+`progress::tests::an_interruptible_job_returns_its_result_or_is_let_go_of_at_once_and_undoes_it`;
+`simee-api-stream` three `a_panicking_turn_*` / `a_turns_thread_that_dies_twice_*` tests;
+`simee-body` `body::tests::a_module_that_sizes_another_way_opts_out_of_the_dpi_check`;
+`simee-camera` `movie::tests::a_decoder_that_panics_fails_the_frame_instead_of_the_thread`;
+`simee-core` `boot_watch::tests::a_call_that_panics_is_lost_not_a_timeout`,
+`boot_watch::tests::an_abandoned_call_that_panics_later_is_no_longer_counted`,
+`scratch::tests::a_panicking_test_still_removes_it`,
+`worker::tests::a_panicked_job_is_an_error_and_resets_its_workers_state`; `simee-emu` (the `emu`
+binary) two tests about a forced exit and a stopped machine flushing logs;
+`simee-mcp` `tasks::tests::a_tool_error_is_a_completed_task_and_a_panic_a_failed_one`;
+`simee-netshape` `proxy::tests::a_poisoned_outbox_fails_the_device_side`; `simee-recording`
+`recording::store::tests::a_panicking_writer_releases_the_lock_and_writes_nothing`. Eleven were
+`SIGABRT`s; the rest were plain failures, one with a leaked child process.
+
 ## Parallel frontend (J8)
 
 `-Zthreads=N` (on by default at 2 threads on nightly since 2026-11-16) did not help here: on 4
