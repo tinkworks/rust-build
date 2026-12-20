@@ -15,9 +15,9 @@ simee. simee's macOS-only crates gate themselves out on Linux, so this is the Li
 | Option | Result on simee | Stable? | Verdict |
 | --- | --- | --- | --- |
 | Skip `cargo c` before `cargo lint` | Template: after an edit 3.37 s → 1.83 s, clean 47.5 s → 42.9 s (J15) | yes | **Applied** (AGENTS.md, `bump.sh`, `docs/template.md`) |
-| Newer stable toolchain, 1.99.1 → 1.100.1 | Core edit 73.4 s → 61.3 s; clean 394.9 s → 416.0 s (J2, J6) | yes | The template already pins 1.100.1. For simee: issue |
-| One integration-test binary per crate | 28 binaries → 1: edit loop 4.95 s → 3.65 s, clean 69.0 s → 58.6 s, `target/debug` 1,436 → 697 MB (J16) | yes | The template already keeps one (`apps/rb/tests/e2e.rs`). For simee: pull request |
-| wild linker | Core edit 72.4 s → 67.1 s, leaf edit 11.5 s → 9.5 s (J3); the template 4.27 s → 4.12 s (J4) | yes | Not applied: inside the spread on the template. For simee: issue |
+| Newer stable toolchain, 1.99.1 → 1.100.1 | Core edit 73.4 s → 61.3 s; clean 394.9 s → 416.0 s (J2, J6) | yes | The template already pins 1.100.1. For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
+| One integration-test binary per crate | 28 binaries → 1: edit loop 4.95 s → 3.65 s, clean 69.0 s → 58.6 s, `target/debug` 1,436 → 697 MB (J16) | yes | The template already keeps one (`apps/rb/tests/e2e.rs`). For simee: [pull request](https://github.com/auto-mobile-oss/simee/pull/4595) |
+| wild linker | Core edit 72.4 s → 67.1 s, leaf edit 11.5 s → 9.5 s (J3); the template 4.27 s → 4.12 s (J4) | yes | Not applied: inside the spread on the template. For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
 | mold 3.0.0 | Slower than rust-lld on simee (78.2 s against 72.4 s, J3) and the template (J4) | yes | No |
 | `lto = "off"` in dev | No change (J5) | yes | No |
 | Cranelift backend | Clean test build 395.5 s → 302.5 s (−24%), 250.9 s everywhere; editing no faster; tests run 14% slower; 20 tests fail without a fallback (J9 to J11) | nightly | [Owner decision](https://github.com/tinkworks/rust-build/issues/321) |
@@ -127,7 +127,7 @@ small (median 0.7 s). `.cargo/config.toml` keeps its note and gains wild's row.
 Each `tests/*.rs` file is its own crate and its own link. Merging `simee-prototype`'s 28 into one
 (`tests/it.rs` with `#[path]` modules, `autotests = false`): the build after an edit is 26% faster
 (4.95 s → 3.65 s), a clean build 15% (69.0 s → 58.6 s) and `target/debug` half the size (1,436 →
-697 MB). It costs nothing at run time (nextest runs a process per test). simee has 78 integration test files in 13
+697 MB). It costs nothing at run time (nextest runs a process per test). Through simee's quiet-host gate (`scripts/bench/build-times.sh --only inc-prototype`), the whole workspace's test build after the same edit goes from 34.3 s to 30.6 s (medians of 6 and 3; the ranges overlap), because five crates rebuild and the test binaries are a small part of it. simee has 78 integration test files in 13
 crates; what merging all of them is worth on the core edit (96 links, 95 CPU seconds, J1) is not
 measured. This template already has the rule (AGENTS.md: one integration binary,
 `apps/rb/tests/e2e.rs`).
@@ -191,8 +191,13 @@ every figure above. `desktop/` (Rune) is a separate workspace and was not measur
 
 - Applied to the template: only the `cargo lint && cargo t` gate. Its toolchain, profile, linker
   and test layout already match what the study found best on stable.
-- Merging simee's other test binaries, a bump to 1.100.1 and wild are proposed in simee's tracker
-  with these rows, not made.
+- simee: the `simee-prototype` test merge is a pull request
+  ([auto-mobile-oss/simee#4595](https://github.com/auto-mobile-oss/simee/pull/4595), with its row in
+  simee's `docs/benchmarks.md`: the gate-passing run through `scripts/bench/build-times.sh`). The
+  bump to 1.100.1 and wild are an issue with these rows
+  ([#4581](https://github.com/auto-mobile-oss/simee/issues/4581)), not made: the bump touches the
+  toolchain pins of simee, Rune and Bazel, and wild's gain is inside the drift. Merging simee's
+  other test binaries is not started.
 
 ## Sources
 
