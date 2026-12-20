@@ -109,10 +109,10 @@ docker-dev:       ## quick local image (release profile, incremental)
 	docker build -f ci/Dockerfile --build-arg PROFILE=release -t rust-build:dev .
 
 tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
-	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/tools.sh binstall cargo-binstall)
-	cargo binstall -y --locked $$(scripts/ci/tools.sh binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
-	scripts/ci/actionlint.sh
-	@echo "shellcheck $$(scripts/ci/tools.sh version shellcheck): install it from its release or your package manager"
+	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/ci-setup.sh tools binstall cargo-binstall)
+	cargo binstall -y --locked $$(scripts/ci/ci-setup.sh tools binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
+	scripts/ci/ci-setup.sh tools install --dir "$$HOME/.local/bin" actionlint
+	@echo "shellcheck $$(scripts/ci/ci-setup.sh tools version shellcheck): install it from its release or your package manager"
 
 props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)
 	PBT_MAX_RUNS=$${PBT_MAX_RUNS:-50000} cargo test --workspace --lib -- props model

@@ -55,7 +55,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@31ccb01ef1864eeaf21444e19c8086e9e8dfb1f9 # v0.3.10
+        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -87,13 +87,15 @@ jobs:
         if: runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-missing shellcheck typos zizmor cargo-deny cargo-shear)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: runner.environment == 'github-hosted'
-        run: scripts/ci/actionlint.sh
+        run: scripts/ci/ci-setup.sh tools install --dir "$HOME/.local/bin" actionlint
       # The required check must always report on pull requests and merge queue entries. `cache-prune`
       # is deliberately outside `ci`'s verdict: a failed prune doesn't judge the merge.
       - run: ci-verdict workflows --outside ci.yml:cache-prune
@@ -147,7 +149,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@31ccb01ef1864eeaf21444e19c8086e9e8dfb1f9 # v0.3.10
+        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -219,7 +221,7 @@ jobs:
         env:
           CRATES: ${{ steps.kani.outputs.kani }}
         run: |
-          cargo install --locked "kani-verifier@$(scripts/ci/tools.sh version kani-verifier)"
+          cargo install --locked "kani-verifier@$(scripts/ci/ci-setup.sh tools version kani-verifier)"
           cargo kani setup
           # shellcheck disable=SC2086 # one argument per crate
           scripts/verify.sh --require kani $CRATES
@@ -234,7 +236,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@31ccb01ef1864eeaf21444e19c8086e9e8dfb1f9 # v0.3.10
+        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -378,7 +380,9 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - id: tools
         if: steps.changes.outputs.rust == 'true'
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-hack)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-hack)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -428,7 +432,9 @@ jobs:
         if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -451,7 +457,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@31ccb01ef1864eeaf21444e19c8086e9e8dfb1f9 # v0.3.10
+        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -489,7 +495,9 @@ jobs:
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -573,7 +581,7 @@ jobs:
       - if: steps.changes.outputs.rust == 'true'
         run: |
           # shellcheck disable=SC2086 # one argument per major
-          scripts/ci/services.sh start $POSTGRES_MAJORS
+          scripts/ci/ci-setup.sh services start $POSTGRES_MAJORS
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
@@ -585,7 +593,9 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -594,13 +604,13 @@ jobs:
       - if: steps.changes.outputs.rust == 'true'
         run: cargo nextest run --no-run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/services.sh wait
+        run: scripts/ci/ci-setup.sh services wait
       # Postgres starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
-          scripts/ci/services.sh tls pgtls
+          scripts/ci/ci-setup.sh services tls pgtls
       # Every major runs, also after one failed.
       - name: Tests on each Postgres major
         if: steps.changes.outputs.rust == 'true'
@@ -655,7 +665,9 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-llvm-cov cargo-nextest)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-llvm-cov cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:

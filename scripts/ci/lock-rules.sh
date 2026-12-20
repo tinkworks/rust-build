@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Judges Cargo.lock with the pinned lock-rules binary (scripts/ci/pinned-binary.sh). Compiles nothing.
+# Judges Cargo.lock with the pinned lock-rules binary (`ci-setup tools path`). Compiles nothing.
 #
 #   scripts/ci/lock-rules.sh [base]     base: the commit to compare with (default: HEAD^1)
 #
@@ -11,14 +11,15 @@
 #   judges those (deny.toml).
 # - Fails when desktop/Cargo.lock is out of step with Cargo.lock about this repository's own crates. strip:desktop
 #
-# Nothing else checks these two, so a download that fails after its retries fails the job. Rerun it.
+# Nothing else checks these two, so a binary that can't be fetched or checked fails the job. Rerun it.
+#
+# What ci-setup has no command for, and this script keeps: the base (HEAD^1; none on a first commit) and
+# the annotation.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-bin=$(scripts/ci/pinned-binary.sh tinkworks/lock-rules) || {
-  rc=$?
-  [[ $rc == 3 ]] || exit "$rc"
-  echo "::error title=lock-rules didn't run::could not download it, so Cargo.lock wasn't checked: rerun this job"
+bin=$(scripts/ci/ci-setup.sh tools path tinkworks/lock-rules) || {
+  echo "::error title=lock-rules didn't run::could not get or check it, so Cargo.lock wasn't checked: rerun this job"
   exit 1
 }
 

@@ -13,7 +13,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
-version=$(cd "$root" && scripts/ci/tools.sh version ci-verdict)
+version=$(awk '$1 == "ci-verdict" { print $2; exit }' "$root/ci/tools.txt")
 if command -v ci-verdict >/dev/null && [[ "$(ci-verdict --version 2>/dev/null || true)" == "ci-verdict $version" ]]; then
   bin=$(command -v ci-verdict)
 else

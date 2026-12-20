@@ -43,7 +43,7 @@ jobs:
       - uses: ./.github/actions/toolchain
       - run: rustup target add i686-unknown-linux-gnu
       # 32-bit libc and the gcc -m32 runtime: the test binaries link, and ring's C compiles.
-      - run: scripts/ci/apt-install.sh gcc-multilib
+      - run: scripts/ci/ci-setup.sh apt gcc-multilib
       - name: Unit tests on i686
         run: |
           set -euo pipefail

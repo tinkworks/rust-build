@@ -263,10 +263,10 @@ and the setup and build before them about 30 s, so one job builds once and runs 
 after one failed ([C26](benchmarks.md#ci-wall-time)). Each extra job would also have to get a runner of its own: when the account's
 runners are all busy, a run waits for its unluckiest job.
 
-It starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
+It starts Postgres and Valkey from a step, `scripts/ci/ci-setup.sh services start`, rather than
 as job `services:`. Job services start before the first step, even when no Rust changed. The step
 pulls and starts them in the background while the job compiles: one Postgres per major side by
-side, major 17 on port 5417. `services.sh wait` then blocks until all are healthy. It fails at once
+side, major 17 on port 5417. `ci-setup services wait` then blocks until all are healthy. It fails at once
 on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
 health check asks over TCP, which the image's first-start setup server doesn't listen on.
 
@@ -453,12 +453,24 @@ one, so an advisory published that day doesn't block it.
 
 ## Tool versions
 
-Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns it into
+Every tool CI installs is pinned in `ci/tools.txt`; `ci-setup tools` (through `scripts/ci/ci-setup.sh`) turns it into
 `taiki-e/install-action` and `cargo binstall` arguments, so CI, `make tools` and
 `scripts/lint.sh` run the same versions. A tool missing from the file fails the step instead of
 installing the latest. Bump by editing the line.
 
-System packages go through `scripts/ci/apt-install.sh <package>...`, never a bare
+`scripts/ci/ci-setup.sh` runs the pinned ci-setup binary (the one the action puts on `PATH` when it is
+at the pinned version, else downloaded and checked by `scripts/ci/pinned-binary.sh`). Two things
+stay as scripts because ci-setup has no command for them (tinkworks/ci-setup#86):
+
+- fetching ci-setup itself outside the action, which `pinned-binary.sh` does (it also serves the
+  callers of `one-unit`, `release-plan` and `ci-verdict`);
+- `lock-rules.sh` and `repo-rules.sh`: the commit to compare with (`HEAD^1`, or `HEAD` on a
+  repository's first commit) and the run's annotation when the binary can't be fetched.
+
+ci-setup has no Windows build, so a Windows job gets its tool list from a Linux job's output
+(`route` in `hosts.yml`, `verify` in `release.yml`).
+
+System packages go through `scripts/ci/ci-setup.sh apt <package>...`, never a bare
 `apt-get install`: no recommends, no fsync per file, no man-db index rebuild, and a timing line
 in the log. On simee the same flags took apt steps from 40–48 s to 7–14 s per job (kaeawc/simee#2647,
 a shared CI runner). A large tool with a deep dependency tree is better as a pinned static download
@@ -482,7 +494,7 @@ and yamllint (actionlint already parses every workflow).
 For `ci.yml`'s pull request jobs, see the next section. The Hosts workflow can run its macOS or Windows tests on the repository's own machines. Set the
 repository variable `MACOS_RUNNER_POOL` or `WINDOWS_RUNNER_POOL` to the pool's labels as a JSON
 array (`["self-hosted","macOS","ARM64"]`); unset, the job uses the hosted runner. The `route`
-job (`scripts/ci/runner.sh`, tested by `runner.test.sh`) picks the runner, and uses the pool only
+job (`scripts/ci/ci-setup.sh runner`, tested in ci-setup) picks the runner, and uses the pool only
 when all three hold:
 
 - the variable is set;

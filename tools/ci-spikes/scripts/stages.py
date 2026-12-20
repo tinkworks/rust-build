@@ -13,7 +13,7 @@ def cat(name):
     if n.startswith("post run actions/checkout"): return "teardown"
     if n=="complete job": return "teardown"
     if "rustup" in n or "toolchain" in n: return "toolchain"
-    if "install-action" in n or "pip install" in n or "setup-bun" in n or "binstall" in n or "actionlint" in n or n.startswith("run echo \"list=") or "tools.sh" in n: return "tools"
+    if "install-action" in n or "pip install" in n or "setup-bun" in n or "binstall" in n or "actionlint" in n or n.startswith("run echo \"list=") or "ci-setup.sh tools" in n: return "tools"
     if n.startswith("post run swatinem") or (n.startswith("post") and "cache" in n): return "cache_save"
     if "swatinem/rust-cache" in n or "actions/cache" in n: return "cache_restore"
     if "changes.sh" in n: return "classify"

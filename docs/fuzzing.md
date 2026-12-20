@@ -18,7 +18,7 @@ and property tests miss. The first run of `tunnel_path` found one: `%5Bz` decode
 ## Running
 
 ```bash
-cargo install cargo-fuzz --locked --version "$(scripts/ci/tools.sh version cargo-fuzz)"
+cargo install cargo-fuzz --locked --version "$(scripts/ci/ci-setup.sh tools version cargo-fuzz)"
 cd fuzz
 cargo fuzz run token_verify -- -max_total_time=60
 ```
