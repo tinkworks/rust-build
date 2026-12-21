@@ -27,10 +27,10 @@ Details at the end. In one line each: restoring per unit costs what the archive 
 rebuild of the workspace's own crates that the archive can't avoid; a change in a crate that much of the
 workspace uses still rebuilds what cargo rebuilds; the bytes stored grow 2–4×.
 
-## 1. The premise: simee's 100 s is Bazel's cache, not cargo's
+## 1. The premise: simee's 100 s is the Android build tool's cache, not cargo's
 
 The issue's last row, "simee, CI, ondevice-android, cache restore, 100 s", is not a cargo cache. That
-job's `actions/cache/restore` restores `~/.cache/bazel-repo`, Bazel's repository cache (the Maven jars,
+job's `actions/cache/restore` restores the Android build tool's repository cache (`~/.cache/…-repo`) (the Maven jars,
 Kotlin, the JDK): **5.8 GB** at about 150 MB/s, 60–74 s in 2 of the 3 runs I read (ids 50621656781,
 50617843857; the third hit nothing). Nothing in a cargo cache can change it.
 
@@ -86,7 +86,7 @@ scripts 45 MB, the rest `target/doc`.
 
 Local unpack and restore are bound by the disk's write speed (about 300 MB/s here), so the 50% more
 bytes of `ucache` (workspace units and test binaries are in) cost about the same time. GitHub's cache
-service delivers a big entry at about 150 MB/s (the Bazel entry's progress lines); there is no way here
+service delivers a big entry at about 150 MB/s (that entry's progress lines); there is no way here
 to put 900 requests through it, so the store is a directory with a **network emulation** (a wait per
 request, a rate per connection; labeled, not measured on the service):
 

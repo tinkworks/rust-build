@@ -3,7 +3,7 @@
 #   run_project.sh mek rust
 set -uo pipefail
 p=$1; j=$2
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 python3 bench.py setup "$p"
 python3 bench.py cold "$p" "$j"
 python3 bench.py keep "$p" "$j"
