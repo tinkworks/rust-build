@@ -9,7 +9,7 @@
   bench.py history <project> <job> [--commits N] 10 commits in a row, per strategy: time and stored bytes
 
 Every record is one JSON line in results/<project>-<job>.jsonl: the machine, the date, the command.
-Paths come from $BENCH_ROOT (default /workspaces/scratch/bench); tools from $UCACHE and $CI_SETUP.
+Paths come from $BENCH_ROOT (default ~/ucache-bench); tools from $UCACHE and $CI_SETUP.
 Stdlib only.
 """
 import json
@@ -23,9 +23,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = Path(os.environ.get("BENCH_ROOT", "/workspaces/scratch/bench"))
-UCACHE = os.environ.get("UCACHE", "/workspaces/scratch/t/ucache/release/ucache")
-CI_SETUP = os.environ.get("CI_SETUP", "/workspaces/scratch/t/ci-setup/release/ci-setup")
+ROOT = Path(os.environ.get("BENCH_ROOT", str(Path.home() / "ucache-bench")))
+UCACHE = os.environ.get("UCACHE", str(HERE.parent / "target" / "release" / "ucache"))
+CI_SETUP = os.environ.get("CI_SETUP", "ci-setup")
 RESULTS = HERE / "results"
 PROJECTS = json.loads((HERE / "projects.json").read_text())
 COMPILE = re.compile(r"^\s+(Compiling|Checking|Documenting) (\S+) v(\S+)")
@@ -35,6 +35,13 @@ def machine():
     cpu = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
     mem = next((int(l.split()[1]) // 1024 for l in open("/proc/meminfo") if l.startswith("MemTotal")), 0)
     return f"{os.cpu_count()} vCPU {cpu}, {mem} MB RAM, {os.uname().sysname} {os.uname().release}"
+
+
+def cpu_times():
+    """Jiffies of the host's cpu line: user+nice+system, idle, steal (time the hypervisor gave to others)."""
+    f = open("/proc/stat").readline().split()[1:]
+    v = [int(x) for x in f]
+    return {"busy": v[0] + v[1] + v[2], "idle": v[3] + v[4], "steal": v[7] if len(v) > 7 else 0}
 
 
 def sh(cmd, cwd=None, env=None, log=None):
@@ -104,11 +111,15 @@ class Project:
             cmd = c["cmd"]
             env = self.cargo_env(target, dict(c.get("env", {}), **(extra_env or {})))
             log = (logdir or ROOT / "logs") / f"{self.name}-{job}-{label}-{c['name']}.log"
+            c0 = cpu_times()
             r = sh(cmd, cwd=self.work, env=env, log=log)
+            c1 = cpu_times()
+            total = sum(c1.values()) - sum(c0.values())
+            steal = round(100 * (c1["steal"] - c0["steal"]) / total, 1) if total else 0.0
             compiled = [m.group(2) for l in r["out"].splitlines() if (m := COMPILE.match(l))]
             out.append({
                 "name": c["name"], "secs": round(r["secs"], 2), "rc": r["rc"],
-                "units": len(compiled), "workspace_units": sum(1 for n in compiled if n in members),
+                "steal_pct": steal, "units": len(compiled), "workspace_units": sum(1 for n in compiled if n in members),
                 "log": str(log),
             })
             if r["rc"] != 0:
@@ -356,6 +367,7 @@ def cmd_matrix(name, job, strategies, edits, repeat=1):
                 if strategy == "ucache":
                     rec["restore"] = {k: v for k, v in restore.items()}
                 print(json.dumps(record(name, job, rec))[:600])
+                shutil.rmtree(target, ignore_errors=True)  # the disk is small: keep one run's target at a time
 
 
 def cmd_keep(name, job):

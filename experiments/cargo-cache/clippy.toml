@@ -1,0 +1,2 @@
+# The spike runs real cargo, real processes and a real clock on purpose (it measures them), so the
+# template's disallowed-methods list (clippy.toml at the root) does not apply here.

@@ -92,9 +92,17 @@ fn take_bytes<'a>(cur: &mut &'a [u8]) -> Option<&'a [u8]> {
 /// One `local` entry of a fingerprint JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Local {
-    CheckDepInfo { dep_info: String },
-    RerunIfChanged { output: String, paths: Vec<String> },
-    RerunIfEnvChanged { var: String, val: Option<String> },
+    CheckDepInfo {
+        dep_info: String,
+    },
+    RerunIfChanged {
+        output: String,
+        paths: Vec<String>,
+    },
+    RerunIfEnvChanged {
+        var: String,
+        val: Option<String>,
+    },
     /// Cargo's own string: the newest file time of the package and the file's name.
     Precalculated(String),
 }
@@ -108,12 +116,7 @@ pub struct Fingerprint {
 
 pub fn parse_fingerprint(text: &str) -> Option<Fingerprint> {
     let v: Value = serde_json::from_str(text).ok()?;
-    let deps = v
-        .get("deps")?
-        .as_array()?
-        .iter()
-        .map(|d| d.get(3)?.as_u64())
-        .collect::<Option<Vec<_>>>()?;
+    let deps = v.get("deps")?.as_array()?.iter().map(|d| d.get(3)?.as_u64()).collect::<Option<Vec<_>>>()?;
     let mut local = Vec::new();
     for l in v.get("local")?.as_array()? {
         let (tag, body) = l.as_object()?.iter().next()?;
@@ -121,12 +124,7 @@ pub fn parse_fingerprint(text: &str) -> Option<Fingerprint> {
             "CheckDepInfo" => Local::CheckDepInfo { dep_info: body.get("dep_info")?.as_str()?.to_string() },
             "RerunIfChanged" => Local::RerunIfChanged {
                 output: body.get("output")?.as_str()?.to_string(),
-                paths: body
-                    .get("paths")?
-                    .as_array()?
-                    .iter()
-                    .map(|p| p.as_str().map(str::to_string))
-                    .collect::<Option<Vec<_>>>()?,
+                paths: body.get("paths")?.as_array()?.iter().map(|p| p.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
             },
             "RerunIfEnvChanged" => Local::RerunIfEnvChanged {
                 var: body.get("var")?.as_str()?.to_string(),

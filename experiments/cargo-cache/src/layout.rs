@@ -157,12 +157,7 @@ fn profile_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
 fn finish(root: &Path, mut unit: Unit, w: Walk) -> Unit {
     unit.files = w.files;
     unit.dirs = w.dirs;
-    unit.bytes = unit
-        .files
-        .iter()
-        .filter_map(|f| fs::symlink_metadata(root.join(f)).ok())
-        .map(|m| m.len())
-        .sum();
+    unit.bytes = unit.files.iter().filter_map(|f| fs::symlink_metadata(root.join(f)).ok()).map(|m| m.len()).sum();
     if unit.skip.is_none() {
         unit.skip = w.odd;
     }
@@ -182,11 +177,7 @@ pub fn fingerprint_hash(fp_dir: &Path) -> (Option<String>, Option<u64>) {
     let Ok(rd) = fs::read_dir(fp_dir) else { return (None, None) };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".json")
-            || name.ends_with(".timestamp")
-            || name.starts_with("dep-")
-            || name.starts_with("output-")
-        {
+        if name.ends_with(".json") || name.ends_with(".timestamp") || name.starts_with("dep-") || name.starts_with("output-") {
             continue;
         }
         let Ok(text) = fs::read_to_string(entry.path()) else { continue };

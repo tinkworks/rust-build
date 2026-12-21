@@ -91,10 +91,7 @@ fn main() -> ExitCode {
 
 fn context(a: &Args) -> Result<Ctx, String> {
     let root = PathBuf::from(
-        a.get("target-dir")
-            .map(str::to_string)
-            .or_else(|| std::env::var("CARGO_TARGET_DIR").ok())
-            .unwrap_or_else(|| "target".into()),
+        a.get("target-dir").map(str::to_string).or_else(|| std::env::var("CARGO_TARGET_DIR").ok()).unwrap_or_else(|| "target".into()),
     );
     let root = std::fs::canonicalize(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     let dir = a.get("manifest-dir").unwrap_or(".");
@@ -102,9 +99,9 @@ fn context(a: &Args) -> Result<Ctx, String> {
     let pkgs = Packages::from_metadata(&meta).ok_or("cargo metadata output not understood")?;
     let env: std::collections::HashMap<String, String> = std::env::vars().collect();
     let extra: Vec<String> = a.all("env-salt").iter().flat_map(|s| s.split(',').map(str::to_string)).collect();
-    let cargo_home = std::env::var("CARGO_HOME").map(PathBuf::from).unwrap_or_else(|_| {
-        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cargo")
-    });
+    let cargo_home = std::env::var("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cargo"));
     let salt = Salt::from_env(&env, &extra);
     Ok(Ctx { env, root, pkgs, salt, cargo_home, hasher: FileHasher::default(), leave: Leave::Nothing })
 }

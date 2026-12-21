@@ -550,10 +550,8 @@ fn restamp_package(ctx: &Ctx, pkg: &str, stamp: &str) -> Option<()> {
 const STATE: &str = ".ucache-state.json";
 
 fn merge_state(root: &Path, add: &BTreeMap<String, String>) -> io::Result<()> {
-    let mut cur: BTreeMap<String, String> = fs::read(root.join(STATE))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut cur: BTreeMap<String, String> =
+        fs::read(root.join(STATE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     cur.extend(add.iter().map(|(k, v)| (k.clone(), v.clone())));
     fs::write(root.join(STATE), serde_json::to_vec(&cur).map_err(io::Error::other)?)
 }

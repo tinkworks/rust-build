@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
+use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::inputs::{Manifest, hex};

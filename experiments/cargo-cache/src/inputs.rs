@@ -329,12 +329,7 @@ fn file_ref(ctx: &Ctx, name: String, abs: Option<&Path>) -> FileRef {
 }
 
 /// The unit's manifest: the files and variables it read, and the units it was built against.
-pub fn manifest(
-    ctx: &Ctx,
-    unit: &Unit,
-    fp: &Fingerprint,
-    by_hash: &HashMap<u64, String>,
-) -> Result<Manifest, Skip> {
+pub fn manifest(ctx: &Ctx, unit: &Unit, fp: &Fingerprint, by_hash: &HashMap<u64, String>) -> Result<Manifest, Skip> {
     let mut deps = Vec::new();
     for h in &fp.deps {
         match by_hash.get(h) {

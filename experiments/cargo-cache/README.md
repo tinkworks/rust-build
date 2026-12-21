@@ -101,7 +101,7 @@ the last build is taken as fresh. `verify` closes it with the same content keys.
   altered index is passed over for the one before it, and then for a rebuild.
 * Blobs are named by their hash; the hash comes from a believed index and is checked when read. A
   swapped blob, a short one, or one that names a path outside the unit is a miss.
-* Defence at the store is still needed (a pull request's credential must not be able to write under
+* Defense at the store is still needed (a pull request's credential must not be able to write under
   `main/`; with GitHub's cache service the platform's ref scoping does that). The signature is what keeps
   a mistake there from becoming a poisoned `main`.
 

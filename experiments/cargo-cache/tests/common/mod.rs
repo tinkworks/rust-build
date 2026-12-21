@@ -65,7 +65,17 @@ pub struct World {
 
 impl World {
     pub fn new(n: usize) -> World {
-        World { n, consts: vec![1; n], data: 1, compile_env: None, script_env: None, undeclared_env: None, c2_no_rerun: false, extra_feature: false, flag: false }
+        World {
+            n,
+            consts: vec![1; n],
+            data: 1,
+            compile_env: None,
+            script_env: None,
+            undeclared_env: None,
+            c2_no_rerun: false,
+            extra_feature: false,
+            flag: false,
+        }
     }
 
     pub fn files(&self) -> BTreeMap<String, String> {
@@ -169,7 +179,13 @@ pub struct Harness {
 
 impl Harness {
     pub fn new(toolchain: &str, leave: Leave) -> Harness {
-        Harness { dir: Dir::new("h"), toolchain: toolchain.into(), leave, salt_extra: Vec::new(), signer: Signer::from_seed_hex(TEST_SEED).unwrap() }
+        Harness {
+            dir: Dir::new("h"),
+            toolchain: toolchain.into(),
+            leave,
+            salt_extra: Vec::new(),
+            signer: Signer::from_seed_hex(TEST_SEED).unwrap(),
+        }
     }
 
     pub fn ws(&self) -> PathBuf {
@@ -205,13 +221,23 @@ impl Harness {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, text).unwrap();
         }
-        fs::write(ws.join("rust-toolchain.toml"), format!("[toolchain]\nchannel = \"{}\"\nprofile = \"minimal\"\n", self.toolchain)).unwrap();
+        fs::write(ws.join("rust-toolchain.toml"), format!("[toolchain]\nchannel = \"{}\"\nprofile = \"minimal\"\n", self.toolchain))
+            .unwrap();
     }
 
     /// The environment cargo runs in: the host's, without what changes a build, and the world's.
     pub fn cargo_env(&self, env: &HashMap<String, String>) -> HashMap<String, String> {
         let mut full: HashMap<String, String> = std::env::vars().collect();
-        for k in ["CARGO_TARGET_DIR", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "UC_COMPILE_VAR", "UC_SCRIPT_VAR", "UC_UNDECLARED", "RUSTC_WRAPPER", "RUSTUP_TOOLCHAIN"] {
+        for k in [
+            "CARGO_TARGET_DIR",
+            "RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "UC_COMPILE_VAR",
+            "UC_SCRIPT_VAR",
+            "UC_UNDECLARED",
+            "RUSTC_WRAPPER",
+            "RUSTUP_TOOLCHAIN",
+        ] {
             full.remove(k);
         }
         full.insert("CARGO_TARGET_DIR".into(), self.target().to_string_lossy().into_owned());
@@ -302,7 +328,8 @@ impl Harness {
         let opts = Opts { threads: 4, level: 1, job: job.into() };
         let report = engine::restore(&ctx, &store, &Scope::named("main"), &self.trust(), &opts).map_err(|e| format!("restore: {e}"))?;
         let seen = self.observe(env)?;
-        engine::save(&ctx, &store, &Scope::named("main"), &self.trust(), Some(&self.signer), None, &opts).map_err(|e| format!("save: {e}"))?;
+        engine::save(&ctx, &store, &Scope::named("main"), &self.trust(), Some(&self.signer), None, &opts)
+            .map_err(|e| format!("save: {e}"))?;
         Ok((seen, report))
     }
 }

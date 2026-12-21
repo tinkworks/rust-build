@@ -161,11 +161,15 @@ fn run_case(case: &Case, toolchain: &str, leave: Leave) -> Result<(), String> {
         // Dating is a property of the checkout, not of the clean reference: both see the same files.
         let clean = h.clean_build(&w.env())?;
         if cached.run != clean.run || cached.test != clean.test {
-            return Err(format!("step {step} {op:?}: cached printed {:?} / {:?}, clean {:?} / {:?}", cached.run, cached.test, clean.run, clean.test));
+            return Err(format!(
+                "step {step} {op:?}: cached printed {:?} / {:?}, clean {:?} / {:?}",
+                cached.run, cached.test, clean.run, clean.test
+            ));
         }
         // Every unit the clean build made, the cached one has with the same fingerprint files. It may
         // have more: units restored for an earlier shape of the workspace that this build doesn't use.
-        let diff: Vec<_> = clean.fingerprints.iter().filter(|(k, v)| cached.fingerprints.get(*k) != Some(v)).map(|(k, _)| k.clone()).collect();
+        let diff: Vec<_> =
+            clean.fingerprints.iter().filter(|(k, v)| cached.fingerprints.get(*k) != Some(v)).map(|(k, _)| k.clone()).collect();
         if !diff.is_empty() {
             return Err(format!("step {step} {op:?}: fingerprints differ in {diff:?}"));
         }
