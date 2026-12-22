@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # A project made from the template releases a Homebrew formula that Homebrew can load. For several
 # repository names: rename a copy of HEAD with init.py, then run the steps of its release.yml that render,
-# commit and push the formula, on small archives made here and a tap that is a local folder. Only the
-# pinned release-plan is fetched, once. check.sh runs this; like it, it checks HEAD, not the working tree.
+# check and push the formula, on small archives made here and a tap that is a local folder. An older
+# release never replaces a newer formula, and no job that runs something of the tap's has the token. Only
+# the pinned release-plan is fetched, once. check.sh runs this; like it, it checks HEAD, not the working
+# tree.
 #
 #   scripts/template/check-brew.sh
 #
@@ -42,6 +44,26 @@ workflow() {
       abort "a ${{ }} in the script of #{step}" if script.include?("${{")
       puts script
     end' "$@"
+}
+
+# The tap's own check can't get at the token: it runs in a job that has no environment and names no
+# secret, after the formula was uploaded; and the job with the token runs one script, which starts
+# nothing of the tap's.
+token_apart() {
+  ruby -ryaml -e '
+    flow = YAML.load_file(".github/workflows/release.yml")
+    check, push = flow.fetch("jobs").values_at("formula", "homebrew")
+    abort "the formula job has an environment" if check.key?("environment")
+    abort "the formula job names a secret" if check.to_s.match?(/secrets\b/)
+    abort "the workflow gives every job a secret" if flow["env"].to_s.match?(/secrets\b/)
+    ran = check["steps"].index { |s| s["run"].to_s.include?("scripts/check.sh") } or abort "nothing runs the check of the tap"
+    kept = check["steps"].index { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") } or abort "no upload"
+    abort "the check of the tap runs before the formula is uploaded" if ran < kept
+    abort "homebrew does not wait for the check" unless push["needs"].include?("formula") && push["if"].include?("needs.formula.result == \x27success\x27")
+    abort "homebrew has other steps than the download and the push" unless push["steps"].map { |s| s["uses"].to_s[/^[^@]*/] || "run" } == ["actions/download-artifact", ""]
+    abort "the push runs a script" if push["steps"].last["run"].match?(/scripts\/|\b(bash|sh) /)
+    names = [check, push].map { |job| job["steps"].find { |s| s.dig("with", "name") == "homebrew-formula" } }
+    abort "the two jobs name different artifacts" if names.any?(&:nil?)'
 }
 
 # Runs a step as GitHub does, in the job's checkout. `at` is the project's folder, `runner` the job's
@@ -89,6 +111,21 @@ formula_is() {
   done
 }
 
+tap_head() { git -C "$at/tap.git" rev-parse HEAD; }
+# A tap that has nothing but what is in $at/tap now.
+commit_tap() { git -C "$at/tap" add -A && git -C "$at/tap" commit -q --allow-empty -m tap && git -C "$at/tap" push -qf "$at/tap.git" main; }
+# The formula job, then the start of the homebrew job, which gets the artifact and nothing else.
+formula_job() {
+  rm -rf "$at/formula/formula"
+  new_runner
+  TAG=v1.2.3 must formula "Render the formula"
+  homebrew_gets "$at/formula/formula"
+  TAG=v1.2.3 step formula "The tap's check"
+}
+homebrew_gets() {
+  rm -rf "$at/homebrew" && mkdir "$at/homebrew" && cp -R "$1" "$at/homebrew/formula"
+}
+
 project() {
   local name=$1 class=$2 job dirs before
   repo=example/$name
@@ -105,8 +142,9 @@ project() {
   python3 scripts/template/init.py --name acme --repo "$repo" --no-cargo >"$at/log" 2>&1 ||
     { cat "$at/log" >&2; die "init.py failed"; }
   git add -A && git commit -qm renamed
+  token_apart || die "$repo: the tap's check is not kept apart from the token"
   desc=$(workflow env FORMULA_DESC)
-  for job in checksums homebrew; do
+  for job in checksums formula; do
     git clone -q "$at/project" "$at/$job"
     dirs=$(workflow sparse "$job")
     # shellcheck disable=SC2086 # one folder a word
@@ -119,43 +157,90 @@ project() {
   LABEL=1.2.3-dev.1 VERSION=1.2.3 must checksums "Homebrew formula renders"
   formula_is "$at/checksums/formula.rb" "$class" checksums 1.2.3-dev.1
 
-  # The release, into a new tap that has nothing but a check of its own.
-  release_files homebrew 1.2.3
+  # The release, into a new tap that has nothing but a check of its own, which changes the formula in its clone.
+  release_files formula 1.2.3
   mkdir -p "$at/tap/scripts"
-  # shellcheck disable=SC2016 # for the tap's shell
-  echo '[[ "$*" == names ]] && echo "the tap checked $(ls "$(dirname "$0")/../Formula")"' >"$at/tap/scripts/check.sh"
-  git init -q "$at/tap" && git -C "$at/tap" add -A && git -C "$at/tap" commit -qm tap
-  git clone -q --bare "$at/tap" "$at/tap.git"
-  new_runner
-  TAG=v1.2.3 must homebrew formula
+  cat >"$at/tap/scripts/check.sh" <<'CHECK'
+[[ "$*" == names ]] || exit 1
+cd "$(dirname "$0")/.."
+echo "the tap checked $(ls Formula)"
+echo "# changed by the check" >>"$(ls Formula/*.rb)"
+CHECK
+  git init -q "$at/tap" && git init -q --bare "$at/tap.git"
+  commit_tap
+  formula_job || { cat "$at/log" >&2; die "$repo: the tap's check failed"; }
   grep -qxF "the tap checked ${lower#*/}.rb" "$at/log" || { cat "$at/log" >&2; die "$repo: the tap's own check didn't run"; }
-  grep -qx changed=true "$runner/output" || die "$repo: a new formula, but nothing to push"
-  before=$(git -C "$at/tap.git" rev-parse HEAD)
-  if GH_TOKEN='' step homebrew "Push the formula"; then die "$repo: a push without a token passed"; fi
-  [[ "$(git -C "$at/tap.git" rev-parse HEAD)" == "$before" ]] || die "$repo: pushed without a token"
-  GH_TOKEN=token must homebrew "Push the formula"
+  before=$(tap_head)
+  new_runner
+  if TAG=v1.2.3 GH_TOKEN='' step homebrew "Push the formula"; then die "$repo: a push without a token passed"; fi
+  [[ "$(tap_head)" == "$before" ]] || die "$repo: pushed without a token"
+  new_runner
+  TAG=v1.2.3 GH_TOKEN=token must homebrew "Push the formula"
   git -C "$at/tap.git" show "HEAD:Formula/${lower#*/}.rb" >"$at/formula.rb"
-  formula_is "$at/formula.rb" "$class" homebrew 1.2.3
+  formula_is "$at/formula.rb" "$class" formula 1.2.3
+  if grep -q "changed by the check" "$at/formula.rb"; then die "$repo: pushed what the tap's check made of the formula"; fi
   [[ "$(git -C "$at/tap.git" log -1 --format=%s)" == "${lower#*/} v1.2.3" ]] || die "$repo: the tap's commit has another subject"
   echo "$repo: class $class"
 }
 
-# Run again, a release has nothing to push; and a formula that the tap's check refuses is not committed.
-rerun_and_refusal() {
-  new_runner
-  TAG=v1.2.3 must homebrew formula
-  [[ ! -s "$runner/output" ]] || die "a second run has something to push"
+# A formula that the tap's check refuses fails the job that `homebrew` waits for.
+refusal() {
+  git -C "$at/tap" pull -q "$at/tap.git" main
   echo 'exit 1' >"$at/tap/scripts/check.sh"
-  git -C "$at/tap" commit -qam refuse && git -C "$at/tap" push -qf "$at/tap.git" main
+  commit_tap
+  if formula_job; then die "the tap's check refused the formula, and the step passed"; fi
+}
+
+# `release WANT TAG VERSION...`: the tap's formula has archives of each VERSION, and the release TAG is
+# run (again). WANT is pushed, kept (the job passes, the tap stays as it is) or refused (the job fails).
+release() {
+  local want=$1 tag=$2 version before got=pushed
+  shift 2
+  local file="$at/tap/Formula/${lower#*/}.rb"
+  echo 'class Acme < Formula' >"$file"
+  for version in "$@"; do echo "      url \"https://github.com/$lower/releases/download/v$version/acme-$version-x.tar.gz\"" >>"$file"; done
+  commit_tap
+  mkdir -p "$at/new" && echo "# $tag" >"$at/new/${lower#*/}.rb"
+  homebrew_gets "$at/new"
+  before=$(tap_head)
   new_runner
-  if TAG=v1.2.3 step homebrew formula; then die "the tap's check refused the formula, and the step passed"; fi
-  [[ ! -s "$runner/output" ]] || die "a refused formula would be pushed"
+  TAG=$tag GH_TOKEN=token step homebrew "Push the formula" || got=refused
+  if [[ "$(tap_head)" == "$before" ]]; then
+    [[ $got == refused ]] || got=kept
+  else
+    [[ $got == pushed && "$(git -C "$at/tap.git" show "HEAD:Formula/${lower#*/}.rb")" == "# $tag" ]] || got="pushed something else"
+  fi
+  [[ $got == "$want" ]] || { cat "$at/log" >&2; die "$tag over [$*] in the tap: $got, want $want"; }
+}
+versions() {
+  release pushed v1.2.4 1.2.3
+  release pushed v1.10.0 1.9.9
+  release pushed v1.2.3 1.2.3 # the same release, with something else in its formula
+  release kept v1.2.3 1.2.4
+  grep -q "::warning::the tap has ${lower#*/} 1.2.4, newer than v1.2.3" "$at/log" || die "nothing says why an older formula wasn't pushed"
+  release kept v1.9.9 1.10.0
+  release kept v1.99.99 2.0.0
+  # A version it can't read, or more than one.
+  release refused v1.2.3
+  release refused v1.2.3 1.2.2 1.2.4
+  release refused v1.2.3 1.2.3-rc.1
+  # The tap refuses the push, as when its main moved after the clone.
+  echo 'case "$(git log -1 --format=%s "$3")" in *v9.0.0) exit 1 ;; esac' >"$at/tap.git/hooks/update"
+  chmod +x "$at/tap.git/hooks/update"
+  release refused v9.0.0 1.2.3
+  grep -q "::error::couldn't push" "$at/log" || die "nothing says that the push was refused"
 }
 
 # The classes are what Homebrew's own Formulary.class_s gives the names in lower case, as it looks them up
 # (Homebrew 7.0.22, 2026-12-22).
 project acme Acme
-rerun_and_refusal
+# Run again, a release has nothing to push.
+before=$(tap_head)
+new_runner
+TAG=v1.2.3 GH_TOKEN=token must homebrew "Push the formula"
+[[ "$(tap_head)" == "$before" ]] || die "a second run pushed something"
+refusal
+versions
 project acme-tools AcmeTools
 project acme_tools2 AcmeTools2
 project acme-2go.cli Acme2goCli

@@ -268,7 +268,8 @@ untested, because `publish = false` keeps rb off crates.io.
   `brew audit`/`install`/`test` on `Formula/**`, and casks are for apps. The desktop app could
   be `Casks/rust-build-desktop.rb` later, but only once it's notarized.
 - Since 2026-12-22 `release-plan brew` renders it, with the **musl** builds for Linux, and the `homebrew`
-  job of `release.yml` pushes it; the script below and in §6.5 is gone. The proposal was:
+  job of `release.yml` pushes it, after the job `formula`, without the token, ran the tap's own check; the
+  script below and in §6.5 is gone. The proposal was:
 - Rendered by `scripts/release/update-brew-formula.sh` (§6.5) from `SHA256SUMS`. It clones the
   tap with `HOMEBREW_TAP_TOKEN` (a fine-grained PAT with Contents: write on `homebrew-tap`, stored
   in the `release` environment), commits `rust-build vX.Y.Z` and pushes. It does nothing if
