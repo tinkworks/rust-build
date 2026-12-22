@@ -44,6 +44,7 @@ PLAN_SINCE = (0, 4, 6)
 SCOPE = "scope --base HEAD^1 --head HEAD"
 # Every tool with releases.
 TOOLS = (
+    "tinkworks/brrrlift",
     "tinkworks/ci-setup",
     "tinkworks/ci-verdict",
     "tinkworks/lock-rules",
