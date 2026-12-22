@@ -236,7 +236,7 @@ untested, because `publish = false` keeps rb off crates.io.
 ### 2.6 GHCR image
 
 - Image: `ghcr.io/tinkworks/rust-build`. Tags: `X.Y.Z` always; `X.Y` and `latest` for stable tags
-  only.
+  only. (Since 2026-12-22 both move only forward.)
 - **Native per-arch builds** on `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) from the
   unchanged `ci/Dockerfile` (`rust:1.99.1-slim-bookworm` → `distroless/cc-debian12:nonroot`).
   No QEMU, because thin-LTO Rust under emulation is very slow.
@@ -354,7 +354,8 @@ Small desktop fixes before the first release:
   it published. That works with GitHub's immutable releases (published assets can't change) and
   makes reruns idempotent: an existing draft gets `upload --clobber`, and an already-published
   release is a no-op. (Since 2026-12-22 the jobs after `release` take the published files, not the ones a
-  rerun built again: their checksums differ.)
+  rerun built again: their checksums differ. And a run publishes only a draft it made itself: one that is there
+  already can hold another commit's files.)
 - Dependabot's `github-actions` ecosystem already covers new workflow files, so the pins below
   stay current.
 

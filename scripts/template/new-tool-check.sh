@@ -3,6 +3,7 @@
 # nothing of the template is left, no placeholder is unfilled, every pin resolved. With --build it
 # also lints and tests it and runs its CI's repo-rules and lock-rules (a minute, needs the network);
 # without, seconds and no build. First, the skill's own tests (releases_test.py).
+# The release's last step runs against a stand-in for GitHub (check-tool-release.sh).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=$(mktemp -d)
@@ -33,6 +34,7 @@ grep -q 'scope --base HEAD^1 --head HEAD' .github/workflows/ci.yml || fail "ci.y
 [[ ! -e scripts/ci-result.sh ]] || fail "scripts/ci-result.sh is left: ci-verdict gate replaced it"
 grep -q 'run: ci-verdict gate' .github/workflows/ci.yml || fail "ci.yml's gate isn't ci-verdict"
 if command -v actionlint >/dev/null; then actionlint; fi
+"$root/scripts/template/check-tool-release.sh" . || fail "a rerun of the release isn't safe"
 
 if [[ "${1:-}" == --build ]]; then
   cargo fmt --check

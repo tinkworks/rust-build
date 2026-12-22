@@ -74,7 +74,9 @@ paths=(
   ':!.github/workflows/template.yml'
   ':!scripts/template/check-brew.sh'
   ':!scripts/template/check-rerun.sh'
+  ':!scripts/template/check-tool-release.sh'
   ':!scripts/template/check.sh'
+  ':!scripts/template/fake-gh.sh'
 )
 
 case "${1:-}" in
