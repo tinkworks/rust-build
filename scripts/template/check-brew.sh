@@ -61,6 +61,10 @@ token_apart() {
     abort "the check of the tap runs before the formula is uploaded" if ran < kept
     abort "homebrew does not wait for the check" unless push["needs"].include?("formula") && push["if"].include?("needs.formula.result == \x27success\x27")
     abort "homebrew has other steps than the download and the push" unless push["steps"].map { |s| s["uses"].to_s[/^[^@]*/] || "run" } == ["actions/download-artifact", ""]
+    git = push["steps"].last["run"]
+    abort "the push gives the token to any host" if git.match?(/credential\.helper="?\$/) || !git.include?("credential.https://github.com.helper=")
+    abort "the push runs hooks" unless git.include?("core.hooksPath=/dev/null")
+    abort "a prerelease reaches the tap" unless check["if"].include?("prerelease != \x27true\x27")
     abort "the push runs a script" if push["steps"].last["run"].match?(/scripts\/|\b(bash|sh) /)
     names = [check, push].map { |job| job["steps"].find { |s| s.dig("with", "name") == "homebrew-formula" } }
     abort "the two jobs name different artifacts" if names.any?(&:nil?)'

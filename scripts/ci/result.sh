@@ -46,6 +46,8 @@ if ! verdict=$(jq -cs --arg event "$EVENT" '
           end)
         end),
     }
+  # One line each, so that no name starts a line of its own, which could be a workflow command.
+  | .unknown |= map(gsub("[\r\n]"; " "))
   | .state = (
       if .failed != [] or .nothing_ran then "red"
       elif .unknown != [] then "can\u0027t tell"

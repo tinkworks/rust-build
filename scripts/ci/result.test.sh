@@ -75,6 +75,7 @@ for event in "${events[@]}"; do
 {"test":{"result":["success"]}}|job test has the result ["success"],
 {"fmt":{"result":"success"},"test":{"result":"neutral"}}|job test has the result "neutral",
 {"fmt":{"result":"skipped"},"test":{}}|job test has no result
+{"a\n::error::b":{}}|job a ::error::b has no result
 |NEEDS is not a JSON object of jobs
 null|NEEDS is not a JSON object of jobs
 []|NEEDS is not a JSON object of jobs

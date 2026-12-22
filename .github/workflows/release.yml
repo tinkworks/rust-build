@@ -764,6 +764,8 @@ jobs:
           fi
 
   # Pushes that formula. This job has the token and runs nothing of the tap's: only git, on a clone of its own.
+  # Files in the tap can still steer git-lfs, which GitHub's runners set up for git: .gitattributes makes it add a
+  # pre-push hook, .lfsconfig names the host that hook logs in to. So no hooks, and only github.com gets the token.
   homebrew:
     needs: [verify, formula]
     if: ${{ !cancelled() && needs.formula.result == 'success' }}
@@ -812,7 +814,8 @@ jobs:
           git commit -qm "$name $TAG"
           # shellcheck disable=SC2016 # the helper's shell expands it
           helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
-          git -c credential.helper= -c credential.helper="$helper" push -q origin HEAD || {
+          git -c core.hooksPath=/dev/null -c credential.helper= -c credential.https://github.com.helper="$helper" \
+            push -q origin HEAD || {
             echo "::error::couldn't push to kaeawc/homebrew-tap; if its main moved in between, rerun this job"
             exit 1
           }
