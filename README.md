@@ -351,7 +351,11 @@ The design is in `docs/research/release-pipeline.md`.
 - **Safe to rerun:** if a run dies partway, "Re-run failed jobs" finishes it. An existing draft
   gets `gh release upload --clobber`, a published release is left alone, the image index is
   re-tagged, the tap commit is skipped when the formula is unchanged, and crates already on
-  crates.io are skipped.
+  crates.io are skipped. A rerun that builds again ("Re-run all jobs" of a tag's run, or one build job)
+  gets archives with other checksums. If the release is already published, its own files are used from there on,
+  with a warning when they differ: for the SBOM attestations and the formula. If they don't match their
+  `SHA256SUMS`, or can't be shown to come from this workflow and the released commit, the `release` job fails. After a push to `main`,
+  "Re-run all jobs" skips a version that has its tag.
 - **Gates:** `desktop/Cargo.toml` must match `workspace.package.version`, the commit must be on
   `main`, and the CI workflow must have passed on that SHA (it waits up to 20 minutes). A `-`
   suffix (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.

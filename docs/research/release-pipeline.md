@@ -353,7 +353,8 @@ Small desktop fixes before the first release:
 - The release is created as a **draft**, all assets are uploaded and attested, and only then is
   it published. That works with GitHub's immutable releases (published assets can't change) and
   makes reruns idempotent: an existing draft gets `upload --clobber`, and an already-published
-  release is a no-op.
+  release is a no-op. (Since 2026-12-22 the jobs after `release` take the published files, not the ones a
+  rerun built again: their checksums differ.)
 - Dependabot's `github-actions` ecosystem already covers new workflow files, so the pins below
   stay current.
 
