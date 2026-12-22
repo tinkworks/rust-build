@@ -59,6 +59,9 @@ env:
   RUSTUP_MAX_RETRIES: 10
   RUST_BACKTRACE: short
   IMAGE: ghcr.io/tinkworks/rust-build
+  # The Homebrew formula's description. If the tap lists it too (a README that its check compares),
+  # change it there first.
+  FORMULA_DESC: HTTP/1.1+2 server, client, load generator and TLS tunnel (rb)
   # strip:web begin
   # Bump together with web/package.json "packageManager".
   BUN_VERSION: 1.4.5
@@ -306,12 +309,13 @@ jobs:
     env:
       LABEL: ${{ needs.verify.outputs.label }}
       VERSION: ${{ needs.verify.outputs.version }}
-      REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
+            ci
+            scripts/ci
             scripts/release
             apps/rb
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -337,15 +341,17 @@ jobs:
       # path must name an archive and a file this run built.
       - name: cargo binstall metadata matches the archives
         run: bash scripts/release/check-binstall.sh dist "$LABEL"
-      # The formula is rendered on every run, so a template or checksum mistake shows up in dry runs.
+      # The formula is rendered on every run, so a missing archive or a wrong checksum shows up in dry runs.
+      # In lower case, as Homebrew looks a formula up; release-plan makes the class from that name.
       - name: Homebrew formula renders
-        env:
-          RENDER_ONLY: "1"
-          TAG: v${{ needs.verify.outputs.version }}
         run: |
-          bash scripts/release/update-brew-formula.sh
-          ruby -c rust-build.rb
-          cat rust-build.rb >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          "$plan" brew --tag "v$VERSION" --label "$LABEL" --repo "$repo" --sums dist \
+            --binary rb --desc "$FORMULA_DESC" --out formula.rb
+          ruby -c formula.rb
+          cat formula.rb >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
@@ -715,18 +721,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            ci
+            scripts/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
-      - name: Update kaeawc/homebrew-tap
+      - name: Render the formula into a clone of kaeawc/homebrew-tap
+        id: formula
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          formula=Formula/${repo#*/}.rb
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone -q https://github.com/kaeawc/homebrew-tap.git "$tap"
+          mkdir -p "$tap/Formula"
+          "$plan" brew --tag "$TAG" --repo "$repo" --sums dist \
+            --binary rb --desc "$FORMULA_DESC" --out "$tap/$formula"
+          # A tap can have a check of its own, as tinkworks/homebrew-tap does.
+          if [[ -f "$tap/scripts/check.sh" ]]; then
+            bash "$tap/scripts/check.sh" names
+          else
+            echo "::notice::the tap has no scripts/check.sh, so nothing there checked the formula"
+          fi
+          cd "$tap"
+          git add "$formula"
+          if git diff --cached --quiet; then echo "formula unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "${repo#*/} $TAG"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      # Only this step has the token. git asks the helper for it, so it is in no argument and no file.
+      - name: Push the formula
+        if: ${{ steps.formula.outputs.changed == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          TAG: ${{ needs.verify.outputs.tag }}
-          REPO: ${{ github.repository }}
-          REQUIRE_TOKEN: "1"
-        run: bash scripts/release/update-brew-formula.sh
+        run: |
+          set -euo pipefail
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::HOMEBREW_TAP_TOKEN is not set in the release environment"; exit 1; }
+          # shellcheck disable=SC2016 # the helper's shell expands it
+          helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          git -C "$RUNNER_TEMP/homebrew-tap" -c credential.helper= -c credential.helper="$helper" push -q origin HEAD || {
+            echo "::error::couldn't push to kaeawc/homebrew-tap; if its main moved in between, rerun this job"
+            exit 1
+          }
 
   # Trusted publishing: the job's OIDC token is exchanged for a crates.io token that lives 30
   # minutes and is revoked at the end, so no registry secret is stored. Resumable: crates already

@@ -37,6 +37,6 @@ gh attestation verify oci://ghcr.io/${repo}:${version} -R ${repo}
 
 The desktop app (\`rb-desktop-*\`) is ad-hoc signed on macOS: after unzipping, run
 \`xattr -dr com.apple.quarantine rust-build.app\`. On Linux it needs \`libxkbcommon-x11-0\`,
-\`libwayland-client0\` and a Vulkan driver. musl builds are static but use musl's slower allocator;
-prefer the gnu builds for \`loadgen\` and \`serve\` under load.
+\`libwayland-client0\` and a Vulkan driver. musl builds are static but use musl's slower allocator, and \`brew install\` on Linux installs one:
+for \`loadgen\` and \`serve\` under load, download the gnu archive.
 NOTES

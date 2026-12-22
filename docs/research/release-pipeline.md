@@ -176,8 +176,8 @@ that an optional channel shouldn't fail or skip the main release.
 | `x86_64-apple-darwin` | `macos-15` | cross from arm64 (`rustup target add`; Apple clang ships both SDKs, krit does the same) | `.tar.gz` | `macos-15-intel` (actual Intel) |
 | `x86_64-pc-windows-msvc` | `windows-2025` | native, `rust-lld` (repo config), `-C target-feature=+crt-static` so there's no VC++ redistributable dependency | `.zip` | `windows-2025` |
 
-Why gnu *and* musl: gnu is the default (Homebrew on Linux, fastest allocator for a load
-generator), and musl is the static, portable one (Alpine, ancient distros, scratch containers),
+Why gnu *and* musl: gnu is the default (fastest allocator for a load generator;
+Homebrew on Linux too until 2026-12-22, musl since), and musl is the static, portable one (Alpine, ancient distros, scratch containers),
 matching krit's extra `linux_musl` archive. Dropping musl leaves 5 targets if the matrix needs
 trimming. musl's malloc is noticeably slower under tokio's multi-threaded load, and the release
 notes should say so.
@@ -261,11 +261,14 @@ untested, because `publish = false` keeps rb off crates.io.
 ### 2.7 Homebrew
 
 - **Formula** `Formula/rust-build.rb` in `kaeawc/homebrew-tap`, installing `bin/rb` from the
-  prebuilt archives: on_macos arm/intel, and on_linux arm/intel using the **gnu** builds. It
+  prebuilt archives: on_macos arm/intel, and on_linux arm/intel using the **gnu** builds
+  (musl since 2026-12-22, see below). It
   includes `livecheck :github_latest` and `test do assert_match "rb #{version}", ...`. A formula
   rather than krit's cask, because it's a CLI, the tap's `formula-audit.yml` already runs
   `brew audit`/`install`/`test` on `Formula/**`, and casks are for apps. The desktop app could
   be `Casks/rust-build-desktop.rb` later, but only once it's notarized.
+- Since 2026-12-22 `release-plan brew` renders it, with the **musl** builds for Linux, and the `homebrew`
+  job of `release.yml` pushes it; the script below and in §6.5 is gone. The proposal was:
 - Rendered by `scripts/release/update-brew-formula.sh` (§6.5) from `SHA256SUMS`. It clones the
   tap with `HOMEBREW_TAP_TOKEN` (a fine-grained PAT with Contents: write on `homebrew-tap`, stored
   in the `release` environment), commits `rust-build vX.Y.Z` and pushes. It does nothing if

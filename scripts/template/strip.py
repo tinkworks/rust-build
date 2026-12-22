@@ -277,7 +277,7 @@ COMPONENTS = {
                 "`[z`, which encoded back as `z` (`rb_tunnel::target`, test `a_bracket_in_a_decoded_host_is_refused`).",
             ),
             Edit("docs/timing-tests.md", "\nThe tunnel tests (`rb_tunnel` unit tests and `settle` in `apps/rb/tests/e2e.rs`) wait for\nconnections to close the same way.\n"),
-            Edit("scripts/release/update-brew-formula.sh", "load generator and TLS tunnel (rb)", "and load generator (rb)"),
+            Edit(".github/workflows/release.yml", "load generator and TLS tunnel (rb)", "and load generator (rb)"),
         ),
         leftovers=(
             r"rb-tunnel",
