@@ -73,6 +73,7 @@ paths=(
   # Only the template itself uses these.
   ':!.github/workflows/template.yml'
   ':!scripts/template/check-brew.sh'
+  ':!scripts/template/check-rerun.sh'
   ':!scripts/template/check.sh'
 )
 

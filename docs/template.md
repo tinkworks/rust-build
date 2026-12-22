@@ -68,8 +68,9 @@ what still refers to them.
 
 ## 4. Delete the template's own files
 
-- `scripts/template/check.sh`, `scripts/template/check-brew.sh` and `.github/workflows/template.yml`:
-  they check the template itself and fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
+- `scripts/template/check.sh`, `scripts/template/check-brew.sh`, `scripts/template/check-rerun.sh` and
+  `.github/workflows/template.yml`: they check the template itself, and all but `check-rerun.sh` fail in a
+  renamed tree. Keep `scripts/template/init.py` and `update.sh`,
   `.template.toml` and this file: they bring in later template changes (step 7).
 - `.claude/skills/new-tool/` and `scripts/template/new-tool-check.sh`: they make new tools from the
   template itself.

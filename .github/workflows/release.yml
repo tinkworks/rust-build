@@ -12,6 +12,7 @@ name: Release
 # then fails before the tag, not after.
 # The tag is made last, when the draft release is published, so it only exists for a published
 # release. Every publishing step is safe to rerun: "Re-run failed jobs" finishes a broken release.
+# A rerun that builds again gets other checksums; once the release is published, its files count.
 # Design: docs/research/release-pipeline.md.
 #
 # One-time setup before the first release (see README "Releases"):
@@ -569,7 +570,9 @@ jobs:
           "$plan" publish package
 
   # Draft → upload → attest → verify → publish. Re-runs are idempotent: an existing draft gets
-  # `upload --clobber`, an already-published release is left alone (GitHub releases are immutable).
+  # `upload --clobber`, an already-published release is left alone, and its files take the place of
+  # the ones just built. `published-dist` is what people download: the jobs after this one take
+  # checksums from it, never from `release-dist`.
   # A draft has no tag: publishing it creates vX.Y.Z at the released commit (a pushed tag is kept).
   release:
     needs:
@@ -604,17 +607,48 @@ jobs:
         with:
           name: release-dist
           path: dist
+      # An archive built twice isn't the same byte for byte (tar keeps the time), so what this run built can
+      # differ from what is published. The provenance check: only this repository's own files get further.
+      - name: Take the published files if there are any
+        id: published
+        run: |
+          set -euo pipefail
+          if ! is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/view"); then
+            grep -qx "release not found" "$RUNNER_TEMP/view" || {
+              echo "::error::can't tell whether $TAG is published: $(tr '\n' ' ' <"$RUNNER_TEMP/view")"; exit 1; }
+            is_draft=true
+          fi
+          if [[ "$is_draft" != "false" ]]; then echo "$TAG isn't published yet"; exit 0; fi
+          gh release download "$TAG" --dir published
+          (cd published && sha256sum --check --strict --quiet SHA256SUMS) || {
+            echo "::error::the published files of $TAG don't match their own SHA256SUMS"; exit 1; }
+          while read -r _ file; do
+            gh attestation verify "published/$file" -R "$GH_REPO" </dev/null >/dev/null || {
+              echo "::error::the published $file has no provenance from $GH_REPO"; exit 1; }
+          done <published/SHA256SUMS
+          if cmp -s dist/SHA256SUMS published/SHA256SUMS; then
+            echo "$TAG is already published, with the files built here"
+          else
+            echo "::warning::$TAG is already published, with other files than this run built: the published ones stay and are used from here on"
+            diff dist/SHA256SUMS published/SHA256SUMS || true
+          fi
+          rm -rf dist
+          mv published dist
+          echo "already=true" >> "$GITHUB_OUTPUT"
       - name: Build provenance for every released file
+        if: steps.published.outputs.already != 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
       - name: Release notes
+        if: steps.published.outputs.already != 'true'
         run: bash scripts/release/notes.sh "$TAG" "$SHA" > "$RUNNER_TEMP/notes.md"
       - name: Draft, upload, verify, publish
+        if: steps.published.outputs.already != 'true'
         run: |
           set -euo pipefail
           if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$is_draft" == "false" ]]; then echo "$TAG is already published"; exit 0; fi
+            if [[ "$is_draft" == "false" ]]; then echo "::error::$TAG was published while this job ran: rerun the job"; exit 1; fi
             gh release upload "$TAG" dist/* --clobber
           else
             args=(--draft --target "$SHA" --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
@@ -627,6 +661,13 @@ jobs:
           gh release edit "$TAG" --draft=false "$latest"
           tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
           [[ "$tagged" == "$SHA" ]] || { echo "::error::$TAG points at $tagged, not the released commit $SHA"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true # by a rerun of this job
+          retention-days: ${{ fromJSON(needs.verify.outputs.retention) }}
 
   attest-sbom:
     name: SBOM attestation (${{ matrix.target }})
@@ -653,7 +694,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-dist
+          name: published-dist
           path: dist
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -727,7 +768,7 @@ jobs:
             scripts/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-dist
+          name: published-dist
           path: dist
       - name: Render the formula
         env:

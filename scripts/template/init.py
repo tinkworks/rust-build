@@ -37,6 +37,7 @@ TEMPLATE_FILE = ".template.toml"
 OWN = (
     "scripts/template/init.py",
     "scripts/template/check-brew.sh",
+    "scripts/template/check-rerun.sh",
     "scripts/template/check.sh",
     "scripts/template/update.sh",
     "docs/template.md",
