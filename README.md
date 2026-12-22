@@ -384,7 +384,8 @@ The design is in `docs/research/release-pipeline.md`.
 2. In that environment, add the secret **`HOMEBREW_TAP_TOKEN`**: a fine-grained personal access
    token for `kaeawc/homebrew-tap` with **Contents: Read and write**. It is the only secret.
    GHCR, the release and the attestations use the workflow's `GITHUB_TOKEN`. Without the secret,
-   only the `homebrew` job fails; the release itself still publishes.
+   only the `homebrew` job fails; the release itself still publishes. That job only pushes: the tap's
+   own check runs before it in the job `formula`, which has no secret.
 3. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,
    `HOMEBREW_TAP=false` skips the tap.
 4. After the first publish, make the GHCR package public (Package settings → Change visibility).

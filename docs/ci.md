@@ -60,7 +60,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `semver` starts when `static` is done.
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
-  pull requests); green if the rest passed or were skipped. A dispatch's verdict is `dispatch / ci`,
+  pull requests); green if every job passed or was skipped. A job with no result or an unknown one, or
+  no job at all, is "can't tell" (exit 2), so not green either. A dispatch's verdict is `dispatch / ci`,
   never `ci` ([Dispatch has its own workflow](#dispatch-has-its-own-workflow)). On main it also writes the coalesced
   range to the run summary: which merges this run covers, what the previous verdict was, and, when
   main just turned red, the commands to bisect it. On a pull request it says, for each failed job,

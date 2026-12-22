@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# The one required check of a workflow: red if any job it needs failed or was cancelled (a skipped
-# job is fine: a dispatch that ran a subset, a PR-only job on main), or if a dispatch ran no job.
-# On a push to main it also reports which merges this run covers. Main CI never cancels a running run: a push while one runs
-# waits, and a newer push replaces the waiting one, so one run covers every merge since the last
-# finished run. The summary lists that range so a red main can be bisected with
-# scripts/ci/dispatch.sh.
+# The one required check of a workflow, by the rule of `ci-verdict gate` (tinkworks/ci-verdict#101).
+# Exit 0, green: every job it needs succeeded or was skipped (a dispatch that ran a subset, a PR-only
+# job on main).
+# Exit 1, red: a job failed or was cancelled, or a dispatch skipped every job.
+# Exit 2, can't tell: nothing is red, but a job has no result or one GitHub doesn't document, or NEEDS
+# has no job or isn't a JSON object. A normal run has none of these: the workflow is wrong.
+#
+# On a push to main it also reports which merges this run covers. Main CI never cancels a running
+# run: a push while one runs waits, and a newer push replaces the waiting one, so one run covers
+# every merge since the last finished run. The summary lists that range so a red main can be bisected
+# with scripts/ci/dispatch.sh.
 #
 # On a pull request it records the base the run tested and, for each failed job, says whether main
 # was red the same way at that base or is red now (stale-base.py explain, #148).
@@ -19,15 +24,44 @@ set -euo pipefail
 
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 
-failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<<"$NEEDS")
-skipped=$(jq -r 'to_entries[] | select(.value.result == "skipped") | .key' <<<"$NEEDS" | paste -sd' ' -)
-if [[ -n "$failed" ]]; then state=red; else state=green; fi
+# The verdict is made in jq, from the results: green only when nothing speaks against it. `result` is
+# null for a job without one.
+if ! verdict=$(jq -cs --arg event "$EVENT" '
+  if length != 1 or (.[0] | type) != "object" then error("not one object") else .[0] end
+  | to_entries
+  | map({name: .key, result: (.value | if type == "object" then .result else null end)}) as $jobs
+  | ($jobs | map(select(.result == "failure" or .result == "cancelled"))) as $failed
+  | ($jobs | map(select(.result == "skipped"))) as $skipped
+  | ($jobs - $failed - $skipped | map(select(.result != "success"))) as $unknown
+  | (($event | endswith("_dispatch")) and $jobs != [] and $jobs == $skipped) as $nothing_ran
+  | {
+      failed: ($failed | map(.name)),
+      skipped: ($skipped | map(.name)),
+      nothing_ran: $nothing_ran,
+      unknown: (
+        if $jobs == [] then ["needs is empty: the job that runs this needs nothing, so no job was judged"]
+        else $unknown | map(
+          if .result == null then "job \(.name) has no result"
+          else "job \(.name) has the result \(.result | tojson), which is none of success, skipped, failure and cancelled"
+          end)
+        end),
+    }
+  # One line each, so that no name starts a line of its own, which could be a workflow command.
+  | .unknown |= map(gsub("[\r\n]"; " "))
+  | .state = (
+      if .failed != [] or .nothing_ran then "red"
+      elif .unknown != [] then "can\u0027t tell"
+      else "green" end)' <<<"${NEEDS:-}"); then
+  verdict='{"state": "can\u0027t tell", "failed": [], "skipped": [], "unknown": ["NEEDS is not a JSON object of jobs"]}'
+fi
+state=$(jq -r .state <<<"$verdict")
+failed=$(jq -r '.failed[]' <<<"$verdict")
+skipped=$(jq -r '.skipped | join(" ")' <<<"$verdict")
 # Someone asked for a job by name and nothing ran: a misspelled name, or a PR-only job.
-ran=$(jq -r 'to_entries[] | select(.value.result != "skipped") | .key' <<<"$NEEDS")
-if [[ -z "$ran" && "$EVENT" == *_dispatch ]]; then
-  state=red
+if [[ "$(jq -r .nothing_ran <<<"$verdict")" == true ]]; then
   echo "::error title=nothing ran::no job matched the requested names"
 fi
+jq -r '.unknown[] | "::error title=can\u0027t tell::\(.)"' <<<"$verdict"
 
 at=${SHA:0:9}
 if [[ "$EVENT" == *_dispatch ]]; then
@@ -44,6 +78,7 @@ fi
     echo "Failed: $(paste -sd' ' - <<<"$failed")"
   fi
   [[ -z "$skipped" ]] || { echo; echo "Skipped: $skipped"; }
+  jq -r '.unknown[] | "\nCan\u0027t tell: \(.)"' <<<"$verdict"
 } >>"$summary"
 
 if [[ "$EVENT" == push ]]; then
@@ -83,4 +118,8 @@ if [[ "$EVENT" == pull_request && "${STALE_BASE:-on}" != off ]]; then
   python3 -I "$(dirname "$0")/stale-base.py" explain || echo "::warning title=stale-base::could not compare with main"
 fi
 
-[[ "$state" == green ]]
+case "$state" in
+  green) exit 0 ;;
+  red) exit 1 ;;
+  *) exit 2 ;;
+esac
