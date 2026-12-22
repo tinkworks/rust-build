@@ -348,14 +348,14 @@ The design is in `docs/research/release-pipeline.md`.
   (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
 - **The tag comes last:** the release is a draft until everything is uploaded, attested and
   verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.
-- **Safe to rerun:** if a run dies partway, "Re-run failed jobs" finishes it. An existing draft
-  gets `gh release upload --clobber`, a published release is left alone, the image index is
-  re-tagged, the tap commit is skipped when the formula is unchanged, and crates already on
-  crates.io are skipped. A rerun that builds again ("Re-run all jobs" of a tag's run, or one build job)
-  gets archives with other checksums. If the release is already published, its own files are used from there on,
-  with a warning when they differ: for the SBOM attestations and the formula. If they don't match their
-  `SHA256SUMS`, or can't be shown to come from this workflow and the released commit, the `release` job fails. After a push to `main`,
-  "Re-run all jobs" skips a version that has its tag.
+- **Safe to rerun:** if a run dies partway, "Re-run failed jobs" finishes it. A run publishes only a draft it
+  made itself and warns of one that is left over, a published release is left alone, the image index is
+  re-tagged (`latest` and `X.Y` move only forward), the tap commit is skipped when the formula is unchanged,
+  and crates already on crates.io are skipped. A rerun that builds again ("Re-run all jobs" of a tag's run, or
+  one build job) gets archives with other checksums. If the release is already published, its own files are
+  used from there on, with a warning when they differ: for the SBOM attestations and the formula. If they
+  don't match their `SHA256SUMS`, or can't be shown to come from this workflow and the released commit, the
+  `release` job fails. After a push to `main`, "Re-run all jobs" skips a version that has its tag.
 - **Gates:** `desktop/Cargo.toml` must match `workspace.package.version`, the commit must be on
   `main`, and the CI workflow must have passed on that SHA (it waits up to 20 minutes). A `-`
   suffix (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.
@@ -369,8 +369,8 @@ The design is in `docs/research/release-pipeline.md`.
 - **Desktop app:** a macOS `.app` (ad-hoc signed), a Linux tar.gz and a Windows zip.
 - **Checks before publishing:** one sorted `SHA256SUMS`. Each archive is unpacked and
   smoke-tested from there on a clean runner of its own OS/arch (musl inside Alpine). The image is smoke-tested per arch.
-- **Publishing:** a draft release is uploaded, gets an `actions/attest` provenance attestation
-  over `SHA256SUMS`, is verified with `gh attestation verify`, and is then published. After that:
+- **Publishing:** the files get an `actions/attest` provenance attestation over `SHA256SUMS`, which is
+  checked with `gh attestation verify`, then go into a draft release, which is published last. After that:
   SBOM attestations, the multi-arch `ghcr.io/tinkworks/rust-build` image (BuildKit provenance + SBOM
   and an attestation), and `Formula/rust-build.rb` in `kaeawc/homebrew-tap`.
 - **Dry runs:** "Run workflow" (`workflow_dispatch`), the release PR (`release/` branch), and any

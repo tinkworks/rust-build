@@ -484,14 +484,22 @@ jobs:
           OVERRIDE: ${{ inputs.override }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          # `true` for a draft, `false` once published. Not `gh release view`: gh 2.105 and later can also say
+          # "release not found" when GitHub fails to answer. Here no answer stops the step.
+          is_draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft')
+          if [[ "$is_draft" == *false* ]]; then
+            echo "$TAG is published already: its files stay, also if this run built others." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          if [[ -n "$is_draft" ]]; then
+            echo "::warning::there is a draft of $TAG already, from a run that was stopped or by hand: it isn't used, delete it"
           fi
           notes=""
           if [[ -n "$OVERRIDE" ]]; then notes+="Released from a commit further behind main than usual: $OVERRIDE"$'\n\n'; fi
           left=$(gh api "repos/$GITHUB_REPOSITORY/compare/$C...$TIP" --jq '.commits[] | "- " + (.commit.message | split("\n")[0])')
           if [[ -n "$left" ]]; then notes+="Not in this release, merged after it and not yet green on main:"$'\n\n'"$left"$'\n\n'; fi
+          # Uploads to a draft of its own and publishes that one last; if that fails, it deletes it.
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "$notes" --generate-notes
 
   crates-io:

@@ -68,12 +68,12 @@ what still refers to them.
 
 ## 4. Delete the template's own files
 
-- `scripts/template/check.sh`, `scripts/template/check-brew.sh`, `scripts/template/check-rerun.sh` and
-  `.github/workflows/template.yml`: they check the template itself, and all but `check-rerun.sh` fail in a
-  renamed tree. Keep `scripts/template/init.py` and `update.sh`,
+- `scripts/template/check.sh`, `scripts/template/check-brew.sh`, `scripts/template/check-rerun.sh` with
+  `scripts/template/fake-gh.sh`, and `.github/workflows/template.yml`: they check the template itself, and all
+  but `check-rerun.sh` fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
   `.template.toml` and this file: they bring in later template changes (step 7).
-- `.claude/skills/new-tool/` and `scripts/template/new-tool-check.sh`: they make new tools from the
-  template itself.
+- `.claude/skills/new-tool/`, `scripts/template/new-tool-check.sh` and `scripts/template/check-tool-release.sh`:
+  they make new tools from the template itself, and check them.
 - `.claude/skills/dogfood/`: the template's own improvement loop.
 - `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
   `changelog.d/` (keep its `README.md`).
