@@ -34,8 +34,8 @@ How far these numbers go:
 
 - **One run per cell.** The comparison matrix ran each cell once, back to back per row; the host's
   speed varied up to 40% between sessions. The large differences (no change, a leaf change, the
-  10-commit medians) stand. The 5–8% of the "widely used crate" rows is within that noise and
-  isn't shown.
+  10-commit medians) stand. The differences in the "widely used crate" row (7%, 9% and 24%) are
+  within that noise, so they show nothing.
 - **No real cache service.** The store was a local folder, with an emulated network (a wait per
   request, a rate per connection). "Restores as fast as today's archive" holds for a local disk.
   At an emulated 200 ms a request, mek's 961 entries took 15.6 s with 16 connections and 7.7 s
