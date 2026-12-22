@@ -24,7 +24,7 @@ die() { echo "check-rerun: $case: $*" >&2; [[ ! -f "$work/log" ]] || sed 's/^/  
 sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 case=setup
 
-# Stand-ins. GitHub's side is in $hub: release/{state,files}, attested ("sha256 predicate" lines), artifacts/.
+# Stand-ins. GitHub's side is in $hub: release/{state,files}, attested ("sha256 predicate commit" lines), artifacts/.
 mkdir "$work/bin"
 command -v sha256sum >/dev/null || printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' >"$work/bin/sha256sum"
 cat >"$work/bin/gh" <<'GH'
@@ -36,11 +36,13 @@ no() { echo "$*" >&2; exit 1; }
 echo "$*" >>"$hub/calls"
 shift 2
 case "$what" in
-  "release view")
-    [[ ! -e "$hub/down" ]] || no "HTTP 502: Bad Gateway"
-    [[ -e "$rel/state" ]] || no "release not found"
-    [[ "$*" == *" --json isDraft --jq .isDraft" ]] || no "stand-in gh: release view $*"
+  "api --paginate")
+    # The list of releases, drafts too: `true` or `false` for each of this tag.
+    [[ "$1" == "repos/"*"/releases?per_page=100" && "$2 $3" == "--jq "*"env.TAG) | .draft" ]] || no "stand-in gh: api $*"
+    [[ ! -e "$hub/down" ]] || no "gh: Bad Gateway (HTTP 502)"
+    [[ -e "$rel/state" ]] || exit 0
     if [[ "$(cat "$rel/state")" == draft ]]; then echo true; else echo false; fi
+    if [[ -e "$hub/two" ]]; then echo true; fi
     # Another run publishes right after the first look.
     if [[ -e "$hub/race" ]]; then echo published >"$rel/state"; fi
     ;;
@@ -57,7 +59,12 @@ case "$what" in
     mkdir -p "$3" && cp "$rel/files/"* "$3/"
     ;;
   "attestation verify")
-    grep -qxF "$(sum "$1" | cut -d' ' -f1) provenance" "$hub/attested" || no "no attestation for $1"
+    commit=
+    if [[ $# != 3 ]]; then
+      [[ "$4" == --source-digest && "$6 $7" == "--signer-workflow $GH_REPO/.github/workflows/release.yml" ]] || no "stand-in gh: $what $*"
+      commit=$5
+    fi
+    grep -q "^$(sum "$1" | cut -d' ' -f1) provenance $commit" "$hub/attested" || no "no attestation for $1"
     ;;
   "api repos/"*) echo "$SHA" ;;
   *) no "stand-in gh: $what $*" ;;
@@ -118,8 +125,9 @@ job.fetch("steps").each_with_index do |step, i|
   when "actions/attest"
     kind = with["sbom-path"] ? "sbom" : "provenance"
     sums = with["subject-checksums"] ? File.read(with["subject-checksums"]) : IO.popen(["sha256sum", with.fetch("subject-path")], &:read)
+    abort "no subject" if sums.empty?
     abort "no SBOM" if with["sbom-path"] && !File.file?(with["sbom-path"])
-    File.open("#{hub}/attested", "a") { |f| sums.each_line { |l| f.puts "#{l.split.first} #{kind}" } }
+    File.open("#{hub}/attested", "a") { |f| sums.each_line { |l| f.puts "#{l.split.first} #{kind} #{known["needs.verify.outputs.sha"]}" } }
   when ""
     out = "#{temp}/output"
     File.write(out, "")
@@ -199,7 +207,7 @@ published_is() {
     grep -q "^$sha  " "$files/SHA256SUMS" || die "$sha is attested, and no published file has it"
   done <"$hub/attested"
   linux=$(awk -v f="$bin-1.2.3-x86_64-unknown-linux-musl.tar.gz" '$2 == f { print $1 }' "$files/SHA256SUMS")
-  grep -qx "$linux sbom" "$hub/attested" || die "the published archive has no SBOM attestation"
+  grep -q "^$linux sbom " "$hub/attested" || die "the published archive has no SBOM attestation"
 }
 warns() { grep -q "::warning::v1.2.3 is already published, with other files" "$work/log"; }
 
@@ -237,7 +245,7 @@ after
 published_is "$work/one"
 ((warned)) || die "no warning"
 cut -d' ' -f1 "$work/one" | sort >"$work/want"
-sed -n 's/ provenance$//p' "$hub/attested" | sort | cmp -s "$work/want" - || die "the second run claims to have built what it didn't"
+sed -n 's/ provenance .*//p' "$hub/attested" | sort | cmp -s "$work/want" - || die "the second run claims to have built what it didn't"
 [[ $(calls "^release create") == 1 && $(calls "^release upload") == 0 && $(calls "^release edit") == 1 ]] || die "the release was written to again"
 
 fresh "all jobs again, over a draft"
@@ -259,7 +267,7 @@ refuses() {
 fresh "GitHub doesn't say whether there is a release"
 build one
 : >"$hub/down"
-refuses "can't tell whether v1.2.3 is published: HTTP 502"
+refuses "can't tell whether v1.2.3 is published: gh: Bad Gateway (HTTP 502)"
 [[ ! -e "$hub/release" && ! -s "$hub/attested" ]] || die "something was made"
 
 # publish_one: a published release, and a second build. The artifact of the first run is out of the way.
@@ -271,9 +279,36 @@ refuses "don't match their own SHA256SUMS"
 
 fresh "a published archive was replaced, with its checksum"
 publish_one
-echo other >>"$hub/release/files/$bin-1.2.3-aarch64-apple-darwin.tar.gz"
+swapped="$bin-1.2.3-aarch64-apple-darwin.tar.gz"
+echo other >>"$hub/release/files/$swapped"
 (cd "$hub/release/files" && rm SHA256SUMS && sum -- * >"$work/SHA256SUMS" && mv "$work/SHA256SUMS" SHA256SUMS)
-refuses "$bin-1.2.3-aarch64-apple-darwin.tar.gz has no provenance"
+refuses "built the published $swapped from"
+
+case="the same, on a last line without a newline"
+sums="$hub/release/files/SHA256SUMS"
+{ grep -v "  $swapped$" "$sums"; printf %s "$(grep "  $swapped$" "$sums")"; } >"$work/SHA256SUMS"
+mv "$work/SHA256SUMS" "$sums"
+refuses "built the published $swapped from"
+
+case="the same, and not in SHA256SUMS"
+grep -v "  $swapped$" "$sums" >"$work/SHA256SUMS"
+mv "$work/SHA256SUMS" "$sums"
+must release
+[[ ! -e "$hub/artifacts/published-dist/$swapped" ]] || die "a file nobody checked got further"
+fails attest-sbom target=aarch64-apple-darwin ext=tar.gz
+
+fresh "the published files are another commit's"
+publish_one
+sed 's/ provenance .*/ provenance 1111111111111111111111111111111111111111/' "$hub/attested" >"$work/attested"
+mv "$work/attested" "$hub/attested"
+refuses "can't confirm that release.yml built the published"
+
+fresh "two drafts"
+build one
+mkdir -p "$hub/release/files"
+echo draft >"$hub/release/state"
+: >"$hub/two"
+refuses "more than one draft"
 
 fresh "published by another run in between"
 build one

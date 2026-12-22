@@ -608,24 +608,19 @@ jobs:
           name: release-dist
           path: dist
       # An archive built twice isn't the same byte for byte (tar keeps the time), so what this run built can
-      # differ from what is published. The provenance check: only this repository's own files get further.
+      # differ from what is published. Only files that this workflow built from this commit get further.
+      # Not `gh release view`: gh 2.105 and later also say "release not found" when GitHub fails to answer.
       - name: Take the published files if there are any
         id: published
         run: |
           set -euo pipefail
-          if ! is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/view"); then
-            grep -qx "release not found" "$RUNNER_TEMP/view" || {
-              echo "::error::can't tell whether $TAG is published: $(tr '\n' ' ' <"$RUNNER_TEMP/view")"; exit 1; }
-            is_draft=true
-          fi
-          if [[ "$is_draft" != "false" ]]; then echo "$TAG isn't published yet"; exit 0; fi
+          is_draft=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft' 2>"$RUNNER_TEMP/view") || {
+            echo "::error::can't tell whether $TAG is published: $(tr '\n' ' ' <"$RUNNER_TEMP/view")"; exit 1; }
+          if [[ "$is_draft" != *false* ]]; then echo "$TAG isn't published yet"; exit 0; fi
           gh release download "$TAG" --dir published
           (cd published && sha256sum --check --strict --quiet SHA256SUMS) || {
             echo "::error::the published files of $TAG don't match their own SHA256SUMS"; exit 1; }
-          while read -r _ file; do
-            gh attestation verify "published/$file" -R "$GH_REPO" </dev/null >/dev/null || {
-              echo "::error::the published $file has no provenance from $GH_REPO"; exit 1; }
-          done <published/SHA256SUMS
           if cmp -s dist/SHA256SUMS published/SHA256SUMS; then
             echo "$TAG is already published, with the files built here"
           else
@@ -633,7 +628,15 @@ jobs:
             diff dist/SHA256SUMS published/SHA256SUMS || true
           fi
           rm -rf dist
-          mv published dist
+          mkdir dist
+          # The last line may lack its newline. A file that isn't listed stays behind.
+          while read -r _ file || [[ -n "$file" ]]; do
+            gh attestation verify "published/$file" -R "$GH_REPO" --source-digest "$SHA" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" </dev/null >/dev/null || {
+              echo "::error::can't confirm that release.yml built the published $file from $SHA"; exit 1; }
+            mv "published/$file" dist/
+          done <published/SHA256SUMS
+          mv published/SHA256SUMS dist/
           echo "already=true" >> "$GITHUB_OUTPUT"
       - name: Build provenance for every released file
         if: steps.published.outputs.already != 'true'
@@ -647,9 +650,14 @@ jobs:
         if: steps.published.outputs.already != 'true'
         run: |
           set -euo pipefail
-          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$is_draft" == "false" ]]; then echo "::error::$TAG was published while this job ran: rerun the job"; exit 1; fi
+          # `true` for each draft of this tag. No answer stops the step: a second draft could be the one published.
+          is_draft=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')
+          if [[ "$is_draft" == *false* ]]; then
+            echo "::error::$TAG was published while this job ran: rerun the job"; exit 1
+          elif [[ "$is_draft" == true ]]; then
             gh release upload "$TAG" dist/* --clobber
+          elif [[ -n "$is_draft" ]]; then
+            echo "::error::$TAG has more than one draft: delete them, then rerun the job"; exit 1
           else
             args=(--draft --target "$SHA" --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
             [[ "$PRERELEASE" == "true" ]] && args+=(--prerelease)
