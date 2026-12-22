@@ -52,10 +52,11 @@ published 100 one
 
 case="the same, and GitHub doesn't answer"
 : >"$hub/down"
+rm "$hub/calls"
 build two
 if step; then die "passed"; fi
 published 100 one
-if tail -n 1 "$hub/calls" | grep '^release' >"$work/log"; then die "it went on without an answer"; fi
+[[ "$(grep -c . "$hub/calls")" == 1 ]] || die "it went on without an answer"
 
 fresh "a draft that a stopped run left"
 mkdir -p "$hub/releases/90/files"

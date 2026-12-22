@@ -315,6 +315,11 @@ has 92 v3.0.0 pre
 build one
 must release
 [[ "$(published .latest)" == true ]] || die "a pre-release or a draft counted"
+fresh "a pre-release"
+export v=2.0.0-rc.1
+build one
+must release
+[[ "$(published '"\(.prerelease) \(.latest)"')" == "true false" ]] || die "it is published as a stable release, or as Latest"
 
 # images VERSION: what the job `docker` leaves for this version.
 images() {
