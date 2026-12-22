@@ -3,8 +3,9 @@
 # crate prefix and a binary name that differ, and the template's FSL-1.1-ALv2 license kept,
 # then require that nothing still names the template, that a second run changes nothing, that the
 # written rules (repo-rules.toml) still hold, and that the renamed workspace builds, passes its
-# tests (the license checks among them) and its dependency policy; shellcheck passes on its scripts. CI's Template workflow runs
-# this; locally it checks HEAD, not the working tree.
+# tests (the license checks among them) and its dependency policy; shellcheck passes on its scripts;
+# its release renders a Homebrew formula that Homebrew can load (check-brew.sh). CI's Template
+# workflow runs this; locally it checks HEAD, not the working tree.
 #
 #   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only (no cargo)
 set -euo pipefail
@@ -68,6 +69,9 @@ patch=$(printf '%s\n' $'diff --git a/crates/rb-core/src/lib.rs b/crates/rb-core/
   python3 scripts/template/init.py --filter --name acme --bin ac --repo example/acme-tools)
 want=$'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+use acme_core::clock; // ac serve, ACME_PORT\n'"$own"
 [[ "$patch" == "$want" ]] || { printf 'check: --filter gave\n%s\nwant\n%s\n' "$patch" "$want" >&2; exit 1; }
+echo "== the release's Homebrew formula"
+(cd "$root" && scripts/template/check-brew.sh)
+
 if ((run_tests)); then
   echo "== build and test"
   cargo check --locked --all-targets --all-features

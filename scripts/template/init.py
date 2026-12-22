@@ -36,6 +36,7 @@ TEMPLATE_FILE = ".template.toml"
 # strip.py and its tests are not among them: they name the tree's paths and get renamed with it.
 OWN = (
     "scripts/template/init.py",
+    "scripts/template/check-brew.sh",
     "scripts/template/check.sh",
     "scripts/template/update.sh",
     "docs/template.md",
