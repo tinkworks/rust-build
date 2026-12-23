@@ -7,6 +7,7 @@
 #   down                          if it's there, GitHub answers nothing but errors
 #   lost                          if it's there, the answer to the next publishing gets lost
 #   race                          if it's there, another run publishes the draft it names after the first look
+#   images/<tag>                  the digest an image's tag is on (check-rerun.sh)
 # Real answers, so the workflow's own jq filters run. As gh 2.108.0 does it: `release view` says "not found" of an
 # error, `release create` takes no draft that is there and, without --draft, publishes its own one last and deletes
 # that one if publishing seems to fail.
@@ -57,10 +58,20 @@ if [[ "$1" == api ]]; then
       *) unknown "$@" ;;
     esac
   done
-  if [[ "$method $path ${fields[*]-}" =~ ^PATCH\ releases/([0-9]+)\ draft=false\ make_latest=(true|false)$ ]]; then
+  if [[ "$method $path" =~ ^PATCH\ releases/([0-9]+)$ && " ${fields[*]-} " == *" draft=false "* ]]; then
     id=${BASH_REMATCH[1]}
-    set_ "$id" ".latest = ${BASH_REMATCH[2]}"
-    publish "$id" "$(jq -r .tag_name "$hub/releases/$id/json")"
+    # GitHub takes the tag off a draft if the call doesn't send it: gh's `release edit` says so and sends it.
+    export T="untagged-$id"
+    for field in "${fields[@]}"; do
+      case "$field" in
+        draft=false) ;;
+        make_latest=true | make_latest=false) set_ "$id" ".latest = ${field#*=}" ;;
+        tag_name=?*) T=${field#*=} ;;
+        *) unknown "$field" ;;
+      esac
+    done
+    set_ "$id" '.tag_name = env.T'
+    publish "$id" "$T"
     "${jq[@]}" "$hub/releases/$id/json"
     exit 0
   fi
@@ -101,10 +112,15 @@ shift 2
 if [[ "$what" == "attestation verify" ]]; then
   commit=
   if [[ $# != 3 ]]; then
-    [[ "$4" == --source-digest && "$6 $7" == "--signer-workflow $GH_REPO/.github/workflows/release.yml" ]] || unknown "$@"
+    [[ "$4" == --source-digest && "$6 $7" == "--signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml" ]] || unknown "$@"
     commit=$5
   fi
-  if [[ "$1" == oci://* ]]; then exit 0; fi
+  if [[ "$1" == oci://* ]]; then
+    digest=sha256:${1##*:}
+    [[ "$1" == *@sha256:* ]] || digest=$(cat "$hub/images/${1##*:}")
+    grep -q "^${digest#sha256:} image $commit" "$hub/attested" || no "no attestation for $1"
+    exit 0
+  fi
   grep -q "^$(sum "$1" | cut -d' ' -f1) provenance $commit" "$hub/attested" || no "no attestation for $1"
   exit 0
 fi

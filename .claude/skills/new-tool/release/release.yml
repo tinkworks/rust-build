@@ -499,8 +499,12 @@ jobs:
           if [[ -n "$OVERRIDE" ]]; then notes+="Released from a commit further behind main than usual: $OVERRIDE"$'\n\n'; fi
           left=$(gh api "repos/$GITHUB_REPOSITORY/compare/$C...$TIP" --jq '.commits[] | "- " + (.commit.message | split("\n")[0])')
           if [[ -n "$left" ]]; then notes+="Not in this release, merged after it and not yet green on main:"$'\n\n'"$left"$'\n\n'; fi
-          # Uploads to a draft of its own and publishes that one last; if that fails, it deletes it.
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "$notes" --generate-notes
+          # A draft of its own, published by its id. Not by `gh release create` without --draft: if GitHub's answer to
+          # the publishing gets lost, that deletes what it published. With the tag: a call without it takes the tag off.
+          url=$(gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes "$notes" --generate-notes)
+          id=$(URL=$url gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.html_url == env.URL) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::can't find the new draft $url: rerun the job"; exit 1; }
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f "tag_name=$TAG" --jq '"published: " + .html_url'
 
   crates-io:
     needs: [pick, release]

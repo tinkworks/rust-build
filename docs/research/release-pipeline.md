@@ -236,7 +236,7 @@ untested, because `publish = false` keeps rb off crates.io.
 ### 2.6 GHCR image
 
 - Image: `ghcr.io/tinkworks/rust-build`. Tags: `X.Y.Z` always; `X.Y` and `latest` for stable tags
-  only. (Since 2026-12-22 both move only forward.)
+  only. (Since 2026-12-22 both move only forward, and an `X.Y.Z` that is there stays on its image.)
 - **Native per-arch builds** on `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) from the
   unchanged `ci/Dockerfile` (`rust:1.99.1-slim-bookworm` → `distroless/cc-debian12:nonroot`).
   No QEMU, because thin-LTO Rust under emulation is very slow.
@@ -907,21 +907,10 @@ jobs:
           subject-checksums: dist/SHA256SUMS
       - name: Release notes
         run: bash scripts/release/notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
-      - name: Draft, upload, verify, publish
-        run: |
-          set -euo pipefail
-          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$is_draft" == "false" ]]; then echo "$TAG is already published"; exit 0; fi
-            gh release upload "$TAG" dist/* --clobber
-          else
-            args=(--draft --verify-tag --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
-            [[ "$PRERELEASE" == "true" ]] && args+=(--prerelease)
-            gh release create "$TAG" "${args[@]}" dist/*
-          fi
-          gh attestation verify "dist/rb-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -R "$GH_REPO"
-          latest=--latest
-          [[ "$PRERELEASE" == "true" ]] && latest=--latest=false
-          gh release edit "$TAG" --draft=false "$latest"
+      # The script that stood here wasn't safe to run again: it finished drafts of other commits and could move
+      # "Latest" back. The one in use: .github/workflows/release.yml, job `release`. It makes a draft of its own
+      # and publishes that one by its id.
+      - name: Verify, draft, upload, publish
 
   attest-sbom:
     name: SBOM attestation (${{ matrix.target }})
@@ -984,6 +973,8 @@ jobs:
         id: index
         run: |
           set -euo pipefail
+          # Not safe to run again: the job `ghcr` in .github/workflows/release.yml keeps an X.Y.Z that is there, and
+          # moves X.Y and latest only forward.
           tags=(-t "$IMAGE:$VERSION")
           if [[ "$PRERELEASE" != "true" ]]; then tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest"); fi
           sources=()
