@@ -357,9 +357,9 @@ The design is in `docs/research/release-pipeline.md`.
   don't match their `SHA256SUMS`, or can't be shown to come from this workflow and the released commit, the
   `release` job fails. The image is built again too, with another digest: the one that is tagged `X.Y.Z` is
   kept if it names the released commit and this workflow attested it for that commit; if not, the `ghcr` job
-  fails and tags nothing. (An image that a run tagged but didn't get to attest: "Re-run failed jobs" within a day
-  attests it. Later, or after "Re-run all jobs", delete that version of the package first.) After a push to `main`,
-  "Re-run all jobs" skips a version that has its tag.
+  fails and tags nothing. (An image that a run tagged but didn't get to attest: "Re-run failed jobs"
+  attests it. If the image was built again since, delete that version of the package first, then "Re-run failed
+  jobs".) After a push to `main`, "Re-run all jobs" skips a version that has its tag.
 - **Gates:** `desktop/Cargo.toml` must match `workspace.package.version`, the commit must be on
   `main`, and the CI workflow must have passed on that SHA (it waits up to 20 minutes). A `-`
   suffix (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.

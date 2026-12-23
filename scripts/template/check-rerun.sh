@@ -493,6 +493,12 @@ case="another build's image that nobody attested"
 : >"$hub/attested"
 images 1.2.3 two
 keeps "can't be shown to come from release.yml"
+case="the same, and that version of the package was deleted"
+cp -R "$hub/images" "$work/images"
+rm "$hub/images/1.2.3"
+must ghcr
+image_is "$(cat "$hub/images/1.2.3")" two 1
+rm -r "$hub/images" && mv "$work/images" "$hub/images"
 case="another build's image, attested for another commit"
 echo "${first#sha256:} image 1111111111111111111111111111111111111111" >"$hub/attested"
 keeps "can't be shown to come from release.yml"
@@ -513,6 +519,23 @@ images 1.2.3 one
 must ghcr
 cat "$hub/artifacts/digest-arm64/arm64" >"$hub/registry-down"
 keeps "can't read the image this run built (HTTP 503)"
+
+fresh "the image, and only one architecture's digest is there"
+has 1 v1.2.3 stable
+images 1.2.3 one
+mv "$hub/artifacts/digest-arm64" "$work/arm64"
+keeps "the digest of the arm64 image is missing"
+mv "$hub/artifacts/digest-amd64" "$work/amd64"
+mv "$work/arm64" "$hub/artifacts/digest-arm64"
+keeps "the digest of the amd64 image is missing"
+case="the same, and the other one was built again"
+mv "$work/amd64" "$hub/artifacts/digest-amd64"
+must ghcr
+moved 1.2 1.2.3 latest
+image_is "$(cat "$hub/images/1.2.3")" one 1
+case="the digests are there for as long as a job can be rerun"
+ruby -ryaml -e 'up = YAML.load_file(ARGV[0])["jobs"]["docker"]["steps"].map { |s| s["with"] || {} }.select { |w| w["name"].to_s.start_with?("digest-") }
+  exit up.size == 1 && up[0]["retention-days"].to_i >= 30 && up[0]["overwrite"] == true' "$flow" || die "they expire, or a rerun can't replace them"
 
 fresh "a pre-release's image, all jobs again"
 has 1 v2.0.0-rc.1 pre

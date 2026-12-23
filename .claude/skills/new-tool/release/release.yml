@@ -500,7 +500,8 @@ jobs:
           left=$(gh api "repos/$GITHUB_REPOSITORY/compare/$C...$TIP" --jq '.commits[] | "- " + (.commit.message | split("\n")[0])')
           if [[ -n "$left" ]]; then notes+="Not in this release, merged after it and not yet green on main:"$'\n\n'"$left"$'\n\n'; fi
           # A draft of its own, published by its id. Not by `gh release create` without --draft: if GitHub's answer to
-          # the publishing gets lost, that deletes what it published. With the tag: a call without it takes the tag off.
+          # the publishing gets lost, that deletes what it published. With the tag: gh's `release edit` says that a call without it
+          # takes the tag off.
           url=$(gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes "$notes" --generate-notes)
           id=$(URL=$url gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.html_url == env.URL) | .id')
           [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::can't find the new draft $url: rerun the job"; exit 1; }

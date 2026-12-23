@@ -60,7 +60,8 @@ if [[ "$1" == api ]]; then
   done
   if [[ "$method $path" =~ ^PATCH\ releases/([0-9]+)$ && " ${fields[*]-} " == *" draft=false "* ]]; then
     id=${BASH_REMATCH[1]}
-    # GitHub takes the tag off a draft if the call doesn't send it: gh's `release edit` says so and sends it.
+    # Without a tag in the call the draft loses its tag. So says gh's `release edit`; `release create` relies on the
+    # opposite, so GitHub itself may be kinder than this.
     export T="untagged-$id"
     for field in "${fields[@]}"; do
       case "$field" in
