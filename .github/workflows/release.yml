@@ -529,7 +529,8 @@ jobs:
           name: digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          overwrite: true # by a rerun of this job
+          retention-days: 30 # as long as a job can be rerun
 
   # crates.io, opt-in: every publishable crate (no `publish = false`) is packaged and built from
   # its .crate, the way users get it, on every run including dry runs. With none, a no-op.
@@ -692,7 +693,8 @@ jobs:
           url=$(gh release create "$TAG" "${args[@]}" dist/*)
           id=$(URL=$url gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.html_url == env.URL) | .id')
           [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::can't find the new draft $url: rerun the job"; exit 1; }
-          gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f "make_latest=$latest" --jq '"published: " + .html_url'
+          # With the tag: gh's `release edit` says that a call without it takes the tag off.
+          gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f "tag_name=$TAG" -f "make_latest=$latest" --jq '"published: " + .html_url'
           on_commit
           if grep -qxF "$TAG draft" <<<"$releases"; then
             echo "::warning::there is still a draft of $TAG, from a run that was stopped or by hand: it wasn't used, delete it"
@@ -737,8 +739,9 @@ jobs:
           subject-path: dist/rb-${{ needs.verify.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
           sbom-path: dist/rb-${{ needs.verify.outputs.version }}-${{ matrix.target }}.cdx.json
 
-  # Tags the per-arch digests as one index only after the GitHub release exists. `latest` and `X.Y` move only
-  # forward: to this version if no newer stable one (of X.Y) is published.
+  # Tags the per-arch digests as one index only after the GitHub release exists. An image built twice has two
+  # digests, so an `X.Y.Z` that is there stays: it has to be this run's, or attested by this workflow for this
+  # commit. `latest` and `X.Y` move only forward: to this version if no newer stable one (of X.Y) is published.
   ghcr:
     needs: [verify, release]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
@@ -771,7 +774,51 @@ jobs:
         id: index
         run: |
           set -euo pipefail
-          tags=(-t "$IMAGE:$VERSION")
+          # manifest TAG-OR-DIGEST FILE: that manifest of the image, and the HTTP status on stdout. Asked of the
+          # registry itself: buildx has only its wording to tell "not there" from "no answer". It lists every type:
+          # GHCR also answers 404 for a manifest of a type that isn't asked for.
+          path=${IMAGE#ghcr.io/}
+          bearer=$(curl -fsS --retry 3 --max-time 30 -u "$GITHUB_ACTOR:$GH_TOKEN" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:$path:pull" | jq -er .token)
+          echo "::add-mask::$bearer"
+          types=application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json
+          types+=,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json
+          manifest() {
+            curl -sS --retry 3 --max-time 30 -o "$2" -w '%{http_code}' -H "Authorization: Bearer $bearer" \
+              -H "Accept: $types" "https://ghcr.io/v2/$path/manifests/$1"
+          }
+          index="$RUNNER_TEMP/index.json"
+          kept="" attest=true
+          status=$(manifest "$VERSION" "$index")
+          if [[ "$status" == 200 ]]; then
+            kept="sha256:$(sha256sum "$index" | cut -d' ' -f1)"
+            from=$(jq -r '.annotations["org.opencontainers.image.revision"] // "an unknown commit"' "$index")
+            [[ "$from" == "$SHA" ]] || {
+              echo "::error::the image $VERSION is there already, from $from, not from the released commit $SHA: nothing is tagged"; exit 1; }
+            # An index lists what the per-arch ones do. The same list: this run made it, and may have stopped before attesting it.
+            : >"$RUNNER_TEMP/built"
+            for f in digests/*; do
+              [[ -e "$f" ]] || continue
+              status=$(manifest "$(cat "$f")" "$RUNNER_TEMP/part.json")
+              [[ "$status" == 200 ]] || { echo "::error::can't read the image this run built (HTTP $status): nothing is tagged, rerun this job"; exit 1; }
+              jq -r '.manifests[].digest' "$RUNNER_TEMP/part.json" >>"$RUNNER_TEMP/built"
+            done
+            sort -u -o "$RUNNER_TEMP/built" "$RUNNER_TEMP/built"
+            jq -r '.manifests[]?.digest' "$index" | sort -u >"$RUNNER_TEMP/there"
+            if [[ -s "$RUNNER_TEMP/built" ]] && cmp -s "$RUNNER_TEMP/built" "$RUNNER_TEMP/there"; then
+              echo "the image $VERSION is there already, as this run built it"
+            else
+              gh attestation verify "oci://$IMAGE@$kept" -R "$GITHUB_REPOSITORY" --source-digest "$SHA" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null || {
+                echo "::error::the image $VERSION is there already ($kept), and can't be shown to come from release.yml and $SHA: nothing is tagged. If it was never attested, delete that version of the package; then rerun this job"; exit 1; }
+              attest=false
+              echo "::warning::the image $VERSION is there already ($kept): it stays, and the one this run built isn't used"
+            fi
+          elif [[ "$status" != 404 ]]; then
+            echo "::error::can't tell whether the image $VERSION is there (HTTP $status): nothing is tagged, rerun this job"; exit 1
+          fi
+          tags=()
+          if [[ -z "$kept" ]]; then tags+=(-t "$IMAGE:$VERSION"); fi
           if [[ "$PRERELEASE" != "true" ]]; then
             published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
               --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' 2>"$RUNNER_TEMP/err") || {
@@ -793,6 +840,16 @@ jobs:
               echo "::warning::$newest is published: the image tag latest isn't moved to $VERSION"
             fi
           fi
+          if [[ -n "$kept" ]]; then
+            # From one index and without annotations, this copies the index as it is, so the digest stays.
+            if ((${#tags[@]})); then docker buildx imagetools create "${tags[@]}" "$IMAGE@$kept"; fi
+            printf 'digest=%s\nattest=%s\n' "$kept" "$attest" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for arch in amd64 arm64; do
+            [[ -s "digests/$arch" ]] || {
+              echo "::error::the digest of the $arch image is missing, so nothing is tagged: rerun the job image ($arch)"; exit 1; }
+          done
           sources=()
           for f in digests/*; do sources+=("$IMAGE@$(cat "$f")"); done
           docker buildx imagetools create "${tags[@]}" \
@@ -803,8 +860,9 @@ jobs:
             --annotation "index:org.opencontainers.image.licenses=${SPDX_LICENSE}" \
             "${sources[@]}"
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\nattest=%s\n' "$digest" "$attest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: steps.index.outputs.attest == 'true'
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.index.outputs.digest }}

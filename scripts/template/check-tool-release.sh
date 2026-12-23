@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The last step of a small tool's release (`GitHub release` in the release.yml that the new-tool skill gives it)
-# never writes to a published release, takes no error for "not published", and leaves no draft as the release.
+# never writes to a published release or deletes it, takes no error for "not published", and leaves no draft as
+# the release.
 # Runs that step on made-up archives, with a stand-in for GitHub (fake-gh.sh). Needs jq and ruby, not the network.
 #
 #   scripts/template/check-tool-release.sh FOLDER     FOLDER: a checkout of the tool
@@ -57,6 +58,17 @@ build two
 if step; then die "passed"; fi
 published 100 one
 [[ "$(grep -c . "$hub/calls")" == 1 ]] || die "it went on without an answer"
+
+fresh "published, and GitHub's answer got lost"
+build one
+: >"$hub/lost"
+if step; then die "passed"; fi
+[[ ! -e "$hub/lost" ]] || die "it stopped before the publishing"
+published 100 one
+build two
+step || die "the rerun failed"
+published 100 one
+[[ "$(ls "$hub/releases")" == 100 ]] || die "another release was made"
 
 fresh "a draft that a stopped run left"
 mkdir -p "$hub/releases/90/files"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A release that is run again, and builds its archives again, changes nothing people download, and the tap
-# gets the checksums of what they download. A draft's files are published on their own commit only, and the
-# image tags `latest` and `X.Y` move only forward. Runs release.yml's jobs `release`, `attest-sbom`, `ghcr`,
-# `formula` and `homebrew` on made-up archives, with stand-ins for docker and for GitHub (fake-gh.sh; releases,
+# gets the checksums of what they download. A draft's files are published on their own commit only. The image tag
+# `X.Y.Z` stays on its image, and `latest` and `X.Y` move only forward. Runs release.yml's jobs `release`, `attest-sbom`, `ghcr`,
+# `formula` and `homebrew` on made-up archives, with stand-ins for docker, the registry and GitHub (fake-gh.sh; releases,
 # tags, attestations, artifacts) in a folder and a tap that is a local one. Only the pinned release-plan is
 # fetched, once. check.sh runs this.
 #
@@ -27,7 +27,8 @@ die() { echo "check-rerun: $case: $*" >&2; [[ ! -f "$work/log" ]] || sed 's/^/  
 sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 case=setup
 
-# Stand-ins. GitHub's side is in $hub: what fake-gh.sh says, artifacts/, and images/<tag>, the digests a tag is on.
+# Stand-ins. GitHub's side is in $hub: what fake-gh.sh says, artifacts/, and the registry's: images/<tag>, the digest
+# a tag is on, and manifests/<digest>. The registry answers 503 for what is named in registry-down.
 mkdir "$work/bin"
 command -v sha256sum >/dev/null || printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' >"$work/bin/sha256sum"
 cp "$here/fake-gh.sh" "$work/bin/gh"
@@ -38,22 +39,52 @@ case "$*" in
   "login ghcr.io "*) cat >/dev/null ;;
   "buildx imagetools create "*)
     shift 3
-    tags=() from=()
+    tags=() from=() notes='{}'
     while (($#)); do
       case "$1" in
         -t) tags+=("${2##*:}"); shift 2 ;;
-        --annotation) shift 2 ;;
-        *@sha256:*) from+=("${1#*@}"); shift ;;
+        --annotation) notes=$(N=${2#index:} jq '. + {(env.N | split("=")[0]): (env.N | sub("^[^=]*="; ""))}' <<<"$notes"); shift 2 ;;
+        *@sha256:*) from+=("$hub/manifests/${1#*@}"); shift ;;
         *) echo "stand-in docker: $*" >&2; exit 1 ;;
       esac
     done
-    mkdir -p "$hub/images"
-    for tag in "${tags[@]}"; do echo "${from[*]}" >"$hub/images/$tag"; done
+    # As buildx does it: one index without annotations is copied, else one index of what all of them list.
+    if ((${#from[@]} == 1)) && [[ "$notes" == '{}' ]]; then
+      cp "${from[0]}" "$hub/new"
+    else
+      jq -s --argjson n "$notes" '{manifests: map(.manifests[]), annotations: $n}' "${from[@]}" >"$hub/new"
+    fi
+    digest="sha256:$(sha256sum "$hub/new" | cut -d' ' -f1)"
+    mv "$hub/new" "$hub/manifests/$digest"
+    for tag in "${tags[@]}"; do echo "$digest" >"$hub/images/$tag"; done
     ;;
-  "buildx imagetools inspect "*) echo '{"digest": "sha256:index"}' ;;
+  "buildx imagetools inspect "*" --format {{json .Manifest}}") jq -n --arg d "$(cat "$hub/images/${4##*:}")" '{digest: $d}' ;;
   *) echo "stand-in docker: $*" >&2; exit 1 ;;
 esac
 DOCKER
+real_curl=$(command -v curl)
+export real_curl
+cat >"$work/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+set -euo pipefail
+url=${!#} out=
+case "$url" in
+  "https://ghcr.io/token?service=ghcr.io&scope=repository:"*:pull)
+    [[ " $* " == *" -u someone:github "* ]] || { echo "stand-in curl: not logged in" >&2; exit 22; }
+    echo '{"token": "registry"}'
+    ;;
+  https://ghcr.io/v2/*/manifests/*)
+    while (($#)); do if [[ "$1" == -o ]]; then out=$2; fi; if [[ "$1" == -H ]]; then sent+=" $2"; fi; shift; done
+    [[ "$sent" == *"Authorization: Bearer registry"* && "$sent" == *vnd.oci.image.index.v1+json* ]] || { echo "stand-in curl:$sent" >&2; exit 1; }
+    name=${url##*/}
+    if grep -qxF "$name" "$hub/registry-down" 2>/dev/null; then echo '{}' >"$out"; printf 503; exit 0; fi
+    if [[ -e "$hub/images/$name" ]]; then name=$(cat "$hub/images/$name"); fi
+    if [[ -e "$hub/manifests/$name" ]]; then cp "$hub/manifests/$name" "$out"; printf 200; else echo '{}' >"$out"; printf 404; fi
+    ;;
+  https://ghcr.io/*) echo "stand-in curl: $url" >&2; exit 1 ;;
+  *) exec "$real_curl" "$@" ;;
+esac
+CURL
 chmod +x "$work"/bin/*
 export PATH="$work/bin:$PATH"
 
@@ -109,7 +140,11 @@ job.fetch("steps").each_with_index do |step, i|
     FileUtils.rm_rf(to)
     FileUtils.cp_r(with.fetch("path").chomp("/"), to)
   when "actions/attest"
-    next if with["subject-name"] # the image
+    if with["subject-name"] # the image
+      digest = with.fetch("subject-digest")[/\Asha256:(\h{64})\z/, 1] or abort "no digest"
+      File.open("#{hub}/attested", "a") { |f| f.puts "#{digest} image #{known["needs.verify.outputs.sha"]}" }
+      next
+    end
     kind = with["sbom-path"] ? "sbom" : "provenance"
     sums = with["subject-checksums"] ? File.read(with["subject-checksums"]) : IO.popen(["sha256sum", with.fetch("subject-path")], &:read)
     abort "no subject" if sums.empty?
@@ -156,7 +191,7 @@ fresh() {
   export v=1.2.3
   rm -rf "$work/log" "$work/tap" "$work/tap.git" "$work/hub"
   export hub="$work/hub"
-  mkdir -p "$hub/artifacts" "$hub/releases" "$hub/tags" "$work/tap/scripts" "$work/tap/Formula"
+  mkdir -p "$hub/artifacts" "$hub/releases" "$hub/tags" "$hub/images" "$hub/manifests" "$work/tap/scripts" "$work/tap/Formula"
   : >"$hub/attested"
   echo ':' >"$work/tap/scripts/check.sh"
   : >"$work/tap/Formula/.keep"
@@ -321,18 +356,29 @@ build one
 must release
 [[ "$(published '"\(.prerelease) \(.latest)"')" == "true false" ]] || die "it is published as a stable release, or as Latest"
 
-# images VERSION: what the job `docker` leaves for this version.
+# images VERSION [BUILD]: what the job `docker` leaves for this version: another BUILD has other digests.
 images() {
   export v=$1
+  local arch digest
   rm -rf "$hub"/artifacts/digest-*
-  mkdir -p "$hub/artifacts/digest-amd64" "$hub/artifacts/digest-arm64"
-  echo "sha256:$v-amd64" >"$hub/artifacts/digest-amd64/amd64"
-  echo "sha256:$v-arm64" >"$hub/artifacts/digest-arm64/arm64"
+  for arch in amd64 arm64; do
+    mkdir -p "$hub/artifacts/digest-$arch"
+    jq -n --arg d "sha256:$v-$arch-${2:-one}" '{manifests: [{digest: $d}, {digest: ($d + "-provenance")}]}' >"$work/manifest"
+    digest="sha256:$(sum "$work/manifest" | cut -d' ' -f1)"
+    mv "$work/manifest" "$hub/manifests/$digest"
+    echo "$digest" >"$hub/artifacts/digest-$arch/$arch"
+  done
 }
-# moved TAG...: these tags are on the image of $v now, and no others.
+# moved TAG...: these tags are on an image of $v now, all on the same one, and no others.
 moved() {
-  local on
-  on=$(cd "$hub/images" && { grep -lxF "sha256:$v-amd64 sha256:$v-arm64" -- * || true; } | LC_ALL=C sort | tr '\n' ' ')
+  local on='' tag of='' digest
+  for tag in "$hub"/images/*; do
+    [[ -e "$tag" ]] || continue
+    digest=$(cat "$tag")
+    jq -e '.annotations["org.opencontainers.image.version"] == env.v' "$hub/manifests/$digest" >/dev/null || continue
+    [[ "${of:=$digest}" == "$digest" ]] || die "$v has two images"
+    on+="${tag##*/} "
+  done
   [[ "$on" == "${*:+$* }" ]] || die "on the image of $v are: $on"
 }
 fresh "image tags of a first release"
@@ -386,6 +432,121 @@ rm -r "$hub/releases/10"
 fails ghcr
 grep -q "::error::v1.20.2 isn't among the published" "$work/log" || die "no error"
 moved
+
+# image_is DIGEST BUILD N: 1.2.3 is on this image, made of this build, and it is attested N times for this commit.
+image_is() {
+  [[ "$(cat "$hub/images/1.2.3")" == "$1" ]] || die "1.2.3 is on another image"
+  jq -e --arg b "$2" '[.manifests[].digest | contains("-" + $b)] | length == 4 and all' "$hub/manifests/$1" >/dev/null ||
+    die "the image isn't build $2"
+  [[ "$(grep -c "^${1#sha256:} image $(git rev-parse HEAD)$" "$hub/attested")" == "$3" ]] || die "the image isn't attested $3 times"
+}
+fresh "the image, all jobs again"
+has 1 v1.2.3 stable
+images 1.2.3 one
+must ghcr
+first=$(cat "$hub/images/1.2.3")
+image_is "$first" one 1
+images 1.2.3 two
+must ghcr
+grep -q "::warning::the image 1.2.3 is there already ($first)" "$work/log" || die "no warning"
+moved 1.2 1.2.3 latest
+image_is "$first" one 1
+[[ "$(grep -c " image " "$hub/attested")" == 1 ]] || die "the second build is attested"
+case="the same, and the run before stopped before latest"
+rm "$hub/images/latest" "$hub/images/1.2"
+must ghcr
+moved 1.2 1.2.3 latest
+image_is "$first" one 1
+case="the same, and this run's digests are gone"
+rm -r "$hub"/artifacts/digest-*
+mkdir -p "$hub/artifacts/digest-none"
+must ghcr
+image_is "$first" one 1
+case="the same, after a newer release"
+has 2 v1.2.4 stable
+images 1.2.4
+must ghcr
+images 1.2.3 two
+must ghcr
+moved 1.2.3
+image_is "$first" one 1
+
+fresh "the image, and the run before stopped before attesting it"
+has 1 v1.2.3 stable
+images 1.2.3 one
+must ghcr
+first=$(cat "$hub/images/1.2.3")
+: >"$hub/attested"
+must ghcr
+image_is "$first" one 1
+if grep -q "::warning::" "$work/log"; then die "a warning"; fi
+
+# keeps ERROR: `ghcr` fails with it, and writes nothing to the registry and no attestation.
+keeps() {
+  rm -rf "$work/before" && mkdir "$work/before" && cp -R "$hub/images" "$hub/manifests" "$hub/attested" "$work/before/"
+  fails ghcr
+  grep -q "::error::.*$1" "$work/log" || die "no error with '$1'"
+  local what
+  for what in images manifests attested; do diff -r "$work/before/$what" "$hub/$what" >/dev/null || die "$what changed"; done
+}
+case="another build's image that nobody attested"
+: >"$hub/attested"
+images 1.2.3 two
+keeps "can't be shown to come from release.yml"
+case="the same, and that version of the package was deleted"
+cp -R "$hub/images" "$work/images"
+rm "$hub/images/1.2.3"
+must ghcr
+image_is "$(cat "$hub/images/1.2.3")" two 1
+rm -r "$hub/images" && mv "$work/images" "$hub/images"
+case="another build's image, attested for another commit"
+echo "${first#sha256:} image 1111111111111111111111111111111111111111" >"$hub/attested"
+keeps "can't be shown to come from release.yml"
+case="the image is of another commit"
+echo "${first#sha256:} image $(git rev-parse HEAD)" >"$hub/attested"
+git commit -q --allow-empty -m "the next commit"
+keeps "is there already, from [0-9a-f]*, not from the released commit"
+case="the tag X.Y.Z is on something that names no commit"
+echo '{"config": {}}' >"$hub/manifests/sha256:plain"
+echo sha256:plain >"$hub/images/1.2.3"
+keeps "is there already, from an unknown commit"
+case="the registry doesn't say whether the image is there"
+echo 1.2.3 >"$hub/registry-down"
+keeps "can't tell whether the image 1.2.3 is there (HTTP 503)"
+fresh "the registry doesn't give this run's own image"
+has 1 v1.2.3 stable
+images 1.2.3 one
+must ghcr
+cat "$hub/artifacts/digest-arm64/arm64" >"$hub/registry-down"
+keeps "can't read the image this run built (HTTP 503)"
+
+fresh "the image, and only one architecture's digest is there"
+has 1 v1.2.3 stable
+images 1.2.3 one
+mv "$hub/artifacts/digest-arm64" "$work/arm64"
+keeps "the digest of the arm64 image is missing"
+mv "$hub/artifacts/digest-amd64" "$work/amd64"
+mv "$work/arm64" "$hub/artifacts/digest-arm64"
+keeps "the digest of the amd64 image is missing"
+case="the same, and the other one was built again"
+mv "$work/amd64" "$hub/artifacts/digest-amd64"
+must ghcr
+moved 1.2 1.2.3 latest
+image_is "$(cat "$hub/images/1.2.3")" one 1
+case="the digests are there for as long as a job can be rerun"
+ruby -ryaml -e 'up = YAML.load_file(ARGV[0])["jobs"]["docker"]["steps"].map { |s| s["with"] || {} }.select { |w| w["name"].to_s.start_with?("digest-") }
+  exit up.size == 1 && up[0]["retention-days"].to_i >= 30 && up[0]["overwrite"] == true' "$flow" || die "they expire, or a rerun can't replace them"
+
+fresh "a pre-release's image, all jobs again"
+has 1 v2.0.0-rc.1 pre
+images 2.0.0-rc.1 one
+must ghcr
+first=$(cat "$hub/images/2.0.0-rc.1")
+images 2.0.0-rc.1 two
+must ghcr
+moved 2.0.0-rc.1
+[[ "$(cat "$hub/images/2.0.0-rc.1")" == "$first" ]] || die "it is on another image"
+
 case="one run at a time publishes and moves tags"
 for name in release ghcr; do
   ruby -ryaml -e 'c = YAML.load_file(ARGV[0])["jobs"][ARGV[1]]["concurrency"]
