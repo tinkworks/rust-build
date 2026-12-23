@@ -20,7 +20,7 @@ scripts below are meant to be copied into `.github/workflows/release.yml` and
   for 3 OSes, one sorted `SHA256SUMS`, GitHub artifact attestations (SLSA provenance for every
   file, SBOM attestation per archive), a multi-arch GHCR image `ghcr.io/tinkworks/rust-build` with
   BuildKit provenance and SBOM plus a GitHub attestation, and a Homebrew formula in
-  `kaeawc/homebrew-tap` for stable tags.
+  `tinkworks/homebrew-tap` for stable tags.
 - **Smoke tests:** every archive is checksum-verified, extracted on a clean runner of its own
   OS/arch (musl inside Alpine, x86_64 macOS on an Intel runner), and exercised with
   `--version`, `serve`, `get` (h1 and h2 over TLS), `loadgen` and `cert`. The image runs `/healthz`
@@ -260,7 +260,10 @@ untested, because `publish = false` keeps rb off crates.io.
 
 ### 2.7 Homebrew
 
-- **Formula** `Formula/rust-build.rb` in `kaeawc/homebrew-tap`, installing `bin/rb` from the
+- **The tap** is `tinkworks/homebrew-tap` since 2026-12-23. Its CI checks every formula, and the release runs
+  its `scripts/check.sh names`. The points below and the drafts in §5 and §6 were written for
+  the owner's personal tap, which came before it.
+- **Formula** `Formula/rust-build.rb` in the tap, installing `bin/rb` from the
   prebuilt archives: on_macos arm/intel, and on_linux arm/intel using the **gnu** builds
   (musl since 2026-12-22, see below). It
   includes `livecheck :github_latest` and `test do assert_match "rb #{version}", ...`. A formula
@@ -280,7 +283,7 @@ untested, because `publish = false` keeps rb off crates.io.
   over the changed `Formula/*.rb`, or add `rust-build`. That workflow also uses
   `Homebrew/actions/setup-homebrew@master` unpinned, which the tap's settings allow but
   rust-build's wouldn't.
-- Users install with `brew install kaeawc/tap/rust-build`, which puts `rb` on PATH.
+- Users install with `brew install tinkworks/tap/rust-build`, which puts `rb` on PATH.
 
 ### 2.8 Desktop app: release and nightly
 

@@ -18,7 +18,7 @@ name: Release
 # One-time setup before the first release (see README "Releases"):
 #   - environment `release` (Settings → Environments), deployment rules: branch `main`, tags `v*`
 #   - secret HOMEBREW_TAP_TOKEN in that environment (fine-grained PAT, Contents: read/write on
-#     kaeawc/homebrew-tap). GHCR and attestations use GITHUB_TOKEN.
+#     tinkworks/homebrew-tap). GHCR and attestations use GITHUB_TOKEN.
 #   - optional repo variables: HOMEBREW_TAP=false (skip the tap)
 #     and RELEASE_DESKTOP=false (skip desktop) # strip:desktop
 #   - crates.io (only once a crate opts in, see README "Releases → crates.io"): environment
@@ -912,10 +912,10 @@ jobs:
           repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
           name=${repo#*/}
           tap="$RUNNER_TEMP/homebrew-tap"
-          git clone -q https://github.com/kaeawc/homebrew-tap.git "$tap"
+          git clone -q https://github.com/tinkworks/homebrew-tap.git "$tap"
           mkdir -p "$tap/Formula"
           cp "formula/$name.rb" "$tap/Formula/$name.rb"
-          # A tap can have a check of its own, as tinkworks/homebrew-tap does.
+          # A tap can have a check of its own, as tinkworks' has.
           if [[ -f "$tap/scripts/check.sh" ]]; then
             bash "$tap/scripts/check.sh" names
           else
@@ -948,7 +948,7 @@ jobs:
           name=${repo#*/}
           new="$PWD/formula/$name.rb"
           tap="$RUNNER_TEMP/homebrew-tap"
-          git clone -q https://github.com/kaeawc/homebrew-tap.git "$tap"
+          git clone -q https://github.com/tinkworks/homebrew-tap.git "$tap"
           cd "$tap"
           # An older release that is run again leaves a newer formula alone. The version is in the archives' URLs.
           if [[ -e "Formula/$name.rb" ]]; then
@@ -975,7 +975,7 @@ jobs:
           helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
           git -c core.hooksPath=/dev/null -c credential.helper= -c credential.https://github.com.helper="$helper" \
             push -q origin HEAD || {
-            echo "::error::couldn't push to kaeawc/homebrew-tap; if its main moved in between, rerun this job"
+            echo "::error::couldn't push to tinkworks/homebrew-tap: HOMEBREW_TAP_TOKEN has to be allowed to write there; if its main moved in between, rerun this job"
             exit 1
           }
 

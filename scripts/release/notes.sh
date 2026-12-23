@@ -22,7 +22,7 @@ cat <<NOTES
 ## Install
 
 \`\`\`sh
-brew install kaeawc/tap/rust-build                     # macOS / Linux (stable releases)
+brew install tinkworks/tap/rust-build                  # macOS / Linux (stable releases)
 docker pull ghcr.io/${repo}:${version}
 curl -LO ${url}/rb-${version}-x86_64-unknown-linux-gnu.tar.gz   # or -musl, aarch64-*, *-apple-darwin, .zip on Windows
 \`\`\`
