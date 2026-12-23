@@ -36,6 +36,7 @@ reads = [
     "../../ci/runtime-reads.txt",
     "../../ci/tools.sha256",
     "../../ci/tools.txt",
+    "../../ci-verdict.toml",
     "../../crates",
     "../../desktop", # strip:desktop
     "../../scripts/ci/release-filter.sh",
