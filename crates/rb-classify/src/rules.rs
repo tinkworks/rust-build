@@ -353,7 +353,56 @@ mod tests {
         assert!(cfg_names(&format!("#[{CFG}all(test, not(loom)))]"), "loom"));
         assert!(!cfg_names(&format!("#[{CFG}kanine)]"), "kani"));
         assert!(!cfg_names("kani::any(); // no cfg", "kani"));
-        assert!(!cfg_names("loom cfg(test)", "loom"));
+        assert!(!cfg_names(&format!("loom {CFG}test)"), "loom"));
+    }
+
+    /// `contains` of `[check.loom]` in ci-verdict.toml, which has one entry per line.
+    fn loom_needles() -> Vec<String> {
+        let text = std::fs::read_to_string(root().join("ci-verdict.toml")).expect("ci-verdict.toml");
+        let (_, section) = text.split_once("\n[check.loom]\n").expect("a [check.loom] section");
+        let section = section.split_once("\n[check.").map_or(section, |(s, _)| s);
+        let (_, list) = section.split_once("\ncontains = [\n").expect("contains, one entry per line");
+        let (list, _) = list.split_once("\n]").expect("the end of contains");
+        list.lines()
+            .map(|l| {
+                let entry = l.trim().strip_prefix('"').and_then(|l| l.strip_suffix("\","));
+                entry.unwrap_or_else(|| panic!("not one quoted entry: {l}")).to_owned()
+            })
+            .collect()
+    }
+
+    /// CI asks ci-verdict, not this crate, whether to run loom on a pull request. A file that has
+    /// loom tests by the rules here and matches no entry there would skip them (#358).
+    #[test]
+    fn ci_verdict_finds_every_loom_file() {
+        const CFG: &str = concat!("cf", "g(");
+        let needles = loom_needles();
+        let found = |text: &str| needles.iter().any(|n| text.contains(n.as_str()));
+        for form in [
+            "loom)",
+            "all(loom, test))",
+            "all(test, loom))",
+            "all(test, not(loom)))",
+            "any(loom, test))",
+            "not(loom))",
+            "not(all(loom, test)))",
+        ] {
+            assert!(found(&format!("#[{CFG}{form}]")), "`contains` of [check.loom] in ci-verdict.toml misses {CFG}{form}");
+        }
+        assert!(!found(&format!("#[{CFG}test)]")), "an entry matches every test module");
+
+        let (root, rules) = (root(), checkout_rules());
+        let tracked = crate::git::tracked(&root).unwrap_or_else(|e| panic!("{e}"));
+        let loom: Vec<&String> = tracked.iter().filter(|p| !rules.not_rust(p) && read_formal(&root, p).contains(&Formal::Loom)).collect();
+        for known in ["crates/rb-core/Cargo.toml", "crates/rb-core/src/quota.rs"] {
+            assert!(loom.iter().any(|p| *p == known), "{known} has loom tests: {loom:?}");
+        }
+        let missed: Vec<&&String> =
+            loom.iter().filter(|p| !std::fs::read(root.join(p)).is_ok_and(|b| found(&String::from_utf8_lossy(&b)))).collect();
+        assert!(
+            missed.is_empty(),
+            "a change to these skips loom; add how they write the cfg to [check.loom] in ci-verdict.toml: {missed:?}"
+        );
     }
 
     #[test]

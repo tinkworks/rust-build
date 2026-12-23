@@ -121,7 +121,8 @@ paths = [
 ]
 
 # Loom model tests: the workflow/tool paths, plus any changed file whose contents hold loom tests
-# or the loom dev-dependency.
+# or the loom dev-dependency. `contains` compares plain text, so each way of writing the `cfg` is an
+# entry; rb-classify's tests fail when a file with loom tests matches none.
 [check.loom]
 paths = [
     ".github/workflows/ci.yml",
@@ -130,7 +131,16 @@ paths = [
     "ci/tools.txt",
     "scripts/verify.sh",
 ]
-contains = ["cfg(loom)", "[target.'cfg(loom)'.dev-dependencies]"]
+contains = [
+    "cfg(all(loom",
+    "cfg(all(test, loom",
+    "cfg(all(test, not(loom",
+    "cfg(any(loom",
+    "cfg(loom)",
+    "cfg(not(all(loom",
+    "cfg(not(loom",
+    "[target.'cfg(loom)'.dev-dependencies]",
+]
 
 # The stable check for the crates with Kani harnesses (`ci-verdict kani` names the crates).
 [check.kani]
