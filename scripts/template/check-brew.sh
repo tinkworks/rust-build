@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A project made from the template releases a Homebrew formula that Homebrew can load. For several
 # repository names: rename a copy of HEAD with init.py, then run the steps of its release.yml that render,
-# check and push the formula, on small archives made here and a tap that is a local folder. An older
+# check and push the formula, on archives that its package-cli.sh makes of small files, and a tap that is a
+# local folder. One project's binary has another name than its crates. An older
 # release never replaces a newer formula, and no job that runs something of the tap's has the token. Only
 # the pinned release-plan is fetched, once. check.sh runs this; like it, it checks HEAD, not the working
 # tree.
@@ -83,16 +84,14 @@ new_runner() { runner=$(mktemp -d "$at/runner.XXXXXX") && : >"$runner/output"; }
 
 # A release's files with the archive label $2, for the checkout of job $1.
 release_files() {
-  local dir="$at/$1/dist" files target
-  files=$(mktemp -d "$at/files.XXXXXX")
-  mkdir "$dir"
-  echo readme >"$files/README.md"
+  local target
   for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu,unknown-linux-musl}; do
-    echo "$1 $target" >"$files/acme" # so that each has its own checksum
-    tar -czf "$dir/acme-$2-$target.tar.gz" -C "$files" acme README.md
-    echo '{}' >"$dir/acme-$2-$target.cdx.json"
+    mkdir -p "$at/project/target/$target/dist"
+    echo "$1 $target" >"$at/project/target/$target/dist/$bin" # so that each has its own checksum
+    (cd "$at/project" && bash scripts/release/package-cli.sh "$2" "$target")
   done
-  (cd "$dir" && sum -- * >"$files/SHA256SUMS" && mv "$files/SHA256SUMS" SHA256SUMS)
+  (cd "$at/project/dist" && sum -- * >"$at/SHA256SUMS" && mv "$at/SHA256SUMS" SHA256SUMS)
+  mv "$at/project/dist" "$at/$1/dist"
 }
 
 # The formula $1 is the class $2 and has everything a user gets from it; the checksums are job $3's, whose
@@ -102,15 +101,14 @@ formula_is() {
   [[ "$(head -n 1 "$file")" == "class $class < Formula" ]] ||
     die "$repo: Homebrew looks for the class $class, the formula has: $(head -n 1 "$file")"
   for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-musl}; do
-    sha=$(awk -v f="acme-$label-$target.tar.gz" '$2 == f { print $1 }' "$sums")
-    want="      url \"https://github.com/$lower/releases/download/v1.2.3/acme-1.2.3-$target.tar.gz\""
+    sha=$(awk -v f="$bin-$label-$target.tar.gz" '$2 == f { print $1 }' "$sums")
+    want="      url \"https://github.com/$lower/releases/download/v1.2.3/$bin-1.2.3-$target.tar.gz\""
     [[ "$(grep -xF -A 1 -- "$want" "$file")" == "$want"$'\n'"      sha256 \"$sha\"" ]] ||
       die "$repo: the URL or checksum for $target is missing or wrong"
   done
-  # shellcheck disable=SC2016 # Ruby's
   for want in "  desc \"$desc\"" "  homepage \"https://github.com/$lower\"" '  license "FSL-1.1-ALv2"' \
-    '    strategy :github_latest' '    bin.install "acme"' '    doc.install "README.md"' \
-    '    assert_match "acme #{version}", shell_output("#{bin}/acme --version")'; do
+    '    strategy :github_latest' "    bin.install \"$bin\"" '    doc.install "README.md"' \
+    "    assert_match \"$bin #{version}\", shell_output(\"#{bin}/$bin --version\")"; do
     grep -qxF -- "$want" "$file" || die "$repo: no line $want"
   done
 }
@@ -130,8 +128,10 @@ homebrew_gets() {
   rm -rf "$at/homebrew" && mkdir "$at/homebrew" && cp -R "$1" "$at/homebrew/formula"
 }
 
+# project REPO CLASS [BINARY]: BINARY is acme, the crates' prefix, if left out.
 project() {
   local name=$1 class=$2 job dirs before
+  bin=${3:-acme}
   repo=example/$name
   lower=$(tr '[:upper:]' '[:lower:]' <<<"$repo")
   at=$(mktemp -d "$work/project.XXXXXX")
@@ -143,7 +143,7 @@ project() {
   git -C "$root" archive HEAD | tar -x -C "$at/project"
   cd "$at/project"
   git init -q && git add -A && git commit -qm template
-  python3 scripts/template/init.py --name acme --repo "$repo" --no-cargo >"$at/log" 2>&1 ||
+  python3 scripts/template/init.py --name acme --bin "$bin" --repo "$repo" --no-cargo >"$at/log" 2>&1 ||
     { cat "$at/log" >&2; die "init.py failed"; }
   git add -A && git commit -qm renamed
   token_apart || die "$repo: the tap's check is not kept apart from the token"
@@ -184,7 +184,7 @@ CHECK
   formula_is "$at/formula.rb" "$class" formula 1.2.3
   if grep -q "changed by the check" "$at/formula.rb"; then die "$repo: pushed what the tap's check made of the formula"; fi
   [[ "$(git -C "$at/tap.git" log -1 --format=%s)" == "${lower#*/} v1.2.3" ]] || die "$repo: the tap's commit has another subject"
-  echo "$repo: class $class"
+  echo "$repo: class $class, binary $bin"
 }
 
 # A formula that the tap's check refuses fails the job that `homebrew` waits for.
@@ -245,7 +245,7 @@ TAG=v1.2.3 GH_TOKEN=token must homebrew "Push the formula"
 [[ "$(tap_head)" == "$before" ]] || die "a second run pushed something"
 refusal
 versions
-project acme-tools AcmeTools
+project acme-tools AcmeTools ac
 project acme_tools2 AcmeTools2
 project acme-2go.cli Acme2goCli
 project AcmeTools Acmetools

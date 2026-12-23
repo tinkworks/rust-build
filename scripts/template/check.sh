@@ -5,7 +5,7 @@
 # written rules (repo-rules.toml) still hold, and that the renamed workspace builds, passes its
 # tests (the license checks among them) and its dependency policy; shellcheck passes on its scripts;
 # its release renders a Homebrew formula that Homebrew can load (check-brew.sh), and a rerun of the
-# release keeps to the published files (check-rerun.sh). CI's Template
+# release, in the renamed tree, keeps to the published files (check-rerun.sh). CI's Template
 # workflow runs this; locally it checks HEAD, not the working tree.
 #
 #   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only (no cargo)
@@ -72,8 +72,9 @@ want=$'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+
 [[ "$patch" == "$want" ]] || { printf 'check: --filter gave\n%s\nwant\n%s\n' "$patch" "$want" >&2; exit 1; }
 echo "== the release's Homebrew formula"
 (cd "$root" && scripts/template/check-brew.sh)
+# In the renamed tree: there an archive that is named after the crates, not after the binary, isn't found.
 echo "== a release that is run again"
-(cd "$root" && scripts/template/check-rerun.sh)
+(cd "$root" && PINNED_DIR="${PINNED_DIR:-$root/target/tools}" scripts/template/check-rerun.sh "$dir/acme")
 
 if ((run_tests)); then
   echo "== build and test"

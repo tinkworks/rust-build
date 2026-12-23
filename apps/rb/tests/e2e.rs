@@ -1956,7 +1956,7 @@ fn binstall_metadata_names_the_packaged_archive() {
 
     // A `v` in the archive's directory (the tag has one, the archive doesn't) is caught.
     let drifted = dir.join("drifted.toml");
-    write(&drifted, &repo_file("apps/rb/Cargo.toml").replace("bin-dir = \"rb-", "bin-dir = \"rb-v"));
+    write(&drifted, &repo_file("apps/rb/Cargo.toml").replace("-{ version }-{ target }/", "-v{ version }-{ target }/"));
     let env = [("MANIFEST", drifted.to_str().expect("utf-8 path")), ("TARGETS", target)];
     let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
     assert_eq!(code, Some(1));
