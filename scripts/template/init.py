@@ -126,8 +126,9 @@ def rules(name, bin_, owner, repo):
         (re.compile(rf"\b{OLD_OWNER}/{OLD_REPO}\b"), f"{owner}/{repo}"),
         # The template moved to tinkworks; links to its new home are renamed the same way.
         (re.compile(rf"\btinkworks/{OLD_REPO}\b"), f"{owner}/{repo}"),
-        (re.compile(rf"\b{OLD_OWNER}/homebrew-tap\b"), f"{owner}/homebrew-tap"),
-        (re.compile(rf"\b{OLD_OWNER}/tap/"), f"{owner}/tap/"),
+        # The tap: tinkworks' now, the old owner's until 2026-12-23 (and in the template's older diffs).
+        (re.compile(rf"\b(?:{OLD_OWNER}|tinkworks)/homebrew-tap\b"), f"{owner}/homebrew-tap"),
+        (re.compile(rf"\b(?:{OLD_OWNER}|tinkworks)/tap/"), f"{owner}/tap/"),
         (re.compile(rf"@{OLD_OWNER}\b"), f"@{owner}"),
         (re.compile(rf"\bcom\.{OLD_OWNER}\."), f"com.{owner.lower()}."),
         # Other kaeawc/<repo> links point at outside evidence and stay.

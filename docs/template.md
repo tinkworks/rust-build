@@ -109,9 +109,10 @@ variable), and the first crates.io publish if a crate opts in. For the tap, set 
 `release.yml`: it is the formula's description, and `init.py` leaves the template's there. The
 formula is named after the repository, in lower case; on Linux it installs the musl build. If the tap
 has a `scripts/check.sh`, the release runs it with `names` in a job without the token, and pushes
-nothing if it fails; tinkworks' tap wants a row with the same description in its README first. The tap
-has to be public: the release clones it without a token. An older release that is run again leaves a
-newer formula in the tap alone, with a warning.
+nothing if it fails; tinkworks' tap wants a row with the same description in its README first, and
+refuses a formula whose binary has another name than the repository. The tap has to be public: the
+release clones it without a token. An older release that is run again leaves a newer formula in the
+tap alone, with a warning.
 Then `make release VERSION=X.Y.Z`.
 
 ## 7. Updating from the template

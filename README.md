@@ -376,7 +376,7 @@ The design is in `docs/research/release-pipeline.md`.
 - **Publishing:** the files get an `actions/attest` provenance attestation over `SHA256SUMS`, which is
   checked with `gh attestation verify`, then go into a draft release, which is published last. After that:
   SBOM attestations, the multi-arch `ghcr.io/tinkworks/rust-build` image (BuildKit provenance + SBOM
-  and an attestation), and `Formula/rust-build.rb` in `kaeawc/homebrew-tap`.
+  and an attestation), and `Formula/rust-build.rb` in `tinkworks/homebrew-tap`.
 - **Dry runs:** "Run workflow" (`workflow_dispatch`), the release PR (`release/` branch), and any
   PR touching `release.yml`, `scripts/release/` or `ci/Dockerfile`, run everything up to
   publishing. Nothing is pushed, and the artifacts are kept for 14 days. Merge the release PR once
@@ -390,14 +390,17 @@ The design is in `docs/research/release-pipeline.md`.
    Optionally add yourself as a required reviewer on `release` for a last check before anything
    goes public.
 2. In that environment, add the secret **`HOMEBREW_TAP_TOKEN`**: a fine-grained personal access
-   token for `kaeawc/homebrew-tap` with **Contents: Read and write**. It is the only secret.
+   token for `tinkworks/homebrew-tap` with **Contents: Read and write**. It is the only secret.
    GHCR, the release and the attestations use the workflow's `GITHUB_TOKEN`. Without the secret,
    only the `homebrew` job fails; the release itself still publishes. That job only pushes: the tap's
    own check runs before it in the job `formula`, which has no secret.
 3. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,
    `HOMEBREW_TAP=false` skips the tap.
 4. After the first publish, make the GHCR package public (Package settings → Change visibility).
-   Then update the tap's `formula-audit.yml`, which only audits `auto-mobile` today.
+5. If the tap has a `scripts/check.sh`, it has to accept the formula, or the job `formula` fails and
+   nothing is pushed; the release itself still publishes. tinkworks' tap wants a row in its README with
+   the formula's description, and a formula whose test runs `<repository> --version`: it refuses a
+   binary that has another name than its repository.
 
 ### crates.io (opt-in)
 
