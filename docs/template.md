@@ -24,8 +24,8 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license 
 
 - `--name` is the crate prefix: `rb-core` → `acme-core`, `rb_core::` → `acme_core::`, `RB_*`
   environment variables → `ACME_*`, the `rb_` metric names → `acme_`.
-- `--bin` is the CLI and its package (`rb serve` → `acme serve`, `apps/rb` → `apps/acme`); it
-  defaults to `--name`.
+- `--bin` is the CLI, its package and its release archives (`rb serve` → `acme serve`, `apps/rb` →
+  `apps/acme`, `rb-1.2.3-<target>.tar.gz` → `acme-1.2.3-<target>.tar.gz`); it defaults to `--name`.
 - `--repo` replaces `tinkworks/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).

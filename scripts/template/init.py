@@ -6,7 +6,7 @@
     scripts/template/init.py --filter --name acme [--bin acme] --repo you/acme-tools < in > out
 
 --name is the crate prefix (rb-core -> acme-core, rb_core:: -> acme_core::, RB_* -> ACME_*).
---bin is the CLI binary and its package (rb -> acme; default: --name). --repo is owner/name on
+--bin is the CLI binary, its package and its release archives (rb -> acme; default: --name). --repo is owner/name on
 GitHub (tinkworks/rust-build, the image, the Homebrew tap, CODEOWNERS, the advisory link).
 
 Rewrites every tracked text file and renames tracked paths (crates/rb-core -> crates/acme-core,
@@ -114,6 +114,11 @@ def move(moves):
     git("update-index", "-z", "--index-info", stdin="".join(f"{e}\0" for e in index))
 
 
+# How an archive's name spells its version, when it isn't a number: <ver>, <label>, ${label}, ${VERSION},
+# { version }, ${{ needs.verify.outputs.version }}.
+ARCHIVE_VERSION = r"(?:<|\$?\{{1,2} ?)(?:needs\.verify\.outputs\.)?(?:label|LABEL|ver|version|VERSION)\b"
+
+
 def rules(name, bin_, owner, repo):
     upper = name.upper()
     # (pattern, replacement) in order; each pattern matches only the template's own names.
@@ -127,6 +132,9 @@ def rules(name, bin_, owner, repo):
         (re.compile(rf"\bcom\.{OLD_OWNER}\."), f"com.{owner.lower()}."),
         # Other kaeawc/<repo> links point at outside evidence and stay.
         (re.compile(rf"(?<![\w-]){OLD_REPO}(?![\w])"), repo),
+        # rb-1.2.3-<target>, rb-${label}-…: the CLI's release archives have the binary's name, as
+        # `release-plan brew --binary` looks for them. Before the crate prefix, which would take them.
+        (re.compile(rf"(?<![\w.-]){OLD_BIN}-(?=v?\d|{ARCHIVE_VERSION})"), f"{bin_}-"),
         # rb-core, rb_core, rb-test-, rb_job: the crate and identifier prefix. (Safe in lockfile
         # hashes too: base64 has no "-" or "_".)
         (re.compile(rf"(?<![\w.-]){OLD_PREFIX}([-_])(?=[\w\"'{{<$%*])"), rf"{name}\1"),
