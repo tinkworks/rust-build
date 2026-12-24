@@ -92,6 +92,18 @@ case "${1:-}" in
     fi
     ;;
   --patch)
+    # Workflows that read the App's key name the environment app-broker. GitHub silently creates a missing one,
+    # open to every branch, so in a project with the App it has to be there first, for main only.
+    if [[ -f .github/workflows/app-broker.yml ]] &&
+      grep -qE '^\+ +name: app-broker( |$)' <<<"$(git diff "$commit" "$head" -- .github/workflows)"; then
+      rules=$(gh api "repos/$repo/environments/app-broker/deployment-branch-policies" \
+        --jq '.branch_policies[] | "\(.type) \(.name)"' 2>/dev/null) || rules=
+      if [[ "$rules" != "branch main" ]]; then
+        echo "update: no patch: its workflows name the environment app-broker, and $repo has none that only the branch main can use" >&2
+        echo "(or gh can't read it). The owner creates it first (docs/template.md, step 3); GitHub would create it without any rule." >&2
+        exit 1
+      fi
+    fi
     git diff "$commit" "$head" -- "${paths[@]}" |
       python3 "$(dirname "$0")/init.py" --filter --name "$name" --bin "$bin" --repo "$repo"
     ;;

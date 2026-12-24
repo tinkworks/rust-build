@@ -4,6 +4,7 @@ repositories write them today. Run by scripts/template/new-tool-check.sh."""
 
 import contextlib
 import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -100,6 +101,33 @@ class TemplatePin(unittest.TestCase):
         self.assertNotIn("scripts/ci-result.sh", ci)
 
 
+class CannotGuard(unittest.TestCase):
+    def test_only_the_branch_main_alone_will_do(self):
+        self.assertIsNone(releases.cannot_guard("o/t", lambda *_: "branch main\n"))
+        for rules in ("", "tag main\n", "branch *\n", "branch main\nbranch work/*\n", "branch main\ntag v*\n"):
+            with self.subTest(rules=rules):
+                self.assertIn("not for the branch main only", releases.cannot_guard("o/t", lambda *_, r=rules: r))
+
+    def test_a_missing_environment_or_repository_will_not(self):
+        self.assertIn("no environment app-broker", releases.cannot_guard("o/t", lambda *_: None))
+        self.assertIn("no `origin`", releases.cannot_guard(None, lambda *_: "branch main\n"))
+
+    def test_the_repository_is_origins(self):
+        with tempfile.TemporaryDirectory(prefix="new-tool-origin-") as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            self.assertIsNone(releases.origin(d))
+            subprocess.run(["git", "-C", d, "remote", "add", "origin", ""], check=True)
+            for url, repo in {
+                "git@github.com:o/my.tool.git": "o/my.tool",
+                "https://github.com/o/t": "o/t",
+                "https://github.com/o/t.git": "o/t",
+                "https://example.com/o/t.git": None,
+            }.items():
+                with self.subTest(url=url):
+                    subprocess.run(["git", "-C", d, "remote", "set-url", "origin", url], check=True)
+                    self.assertEqual(releases.origin(d), repo)
+
+
 class Add(unittest.TestCase):
     def test_writes_the_release_files_and_removes_bump_scope(self):
         ci = (Path(__file__).parent / "files/.github/workflows/ci.yml").read_text()
@@ -115,8 +143,15 @@ class Add(unittest.TestCase):
             for rel, text in files.items():
                 (tool / rel).parent.mkdir(parents=True, exist_ok=True)
                 (tool / rel).write_text(text)
+            subprocess.run(["git", "init", "-q", d], check=True)
+            subprocess.run(["git", "-C", d, "remote", "add", "origin", "https://github.com/o/my-tool.git"], check=True)
+            # Without the environment that keeps the App's key to main, it writes nothing.
+            with self.assertRaisesRegex(SystemExit, "no environment app-broker"):
+                releases.add(tool, lambda *_: None)
+            self.assertFalse((tool / "RELEASING.md").exists())
+            self.assertTrue((tool / "scripts/bump-scope.py").exists())
             with contextlib.redirect_stdout(io.StringIO()):
-                releases.add(tool)
+                releases.add(tool, lambda *_: "branch main\n")
             self.assertFalse((tool / "scripts/bump-scope.py").exists())
             workflow = (tool / ".github/workflows/release.yml").read_text()
             self.assertNotIn("{{", workflow.replace("${{", ""))

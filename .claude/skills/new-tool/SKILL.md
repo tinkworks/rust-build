@@ -64,7 +64,10 @@ Wait for `ci` to go green and report what it did. Leave branch rules and secrets
 
 ## 6. Release it
 
-Once someone should install it, and the owner agrees:
+Once someone should install it, and the owner agrees, the owner does step 2 of "Setting up a new tool" in
+[RELEASING.md](release/RELEASING.md): the App and the environment `app-broker`, which only `main` can use. The
+workflows read the App's key there, and GitHub silently creates a missing environment without any rule, so `add`
+looks for it first and writes nothing without it. Then:
 
 ```bash
 .claude/skills/new-tool/releases.py add ~/path/NAME
@@ -79,7 +82,7 @@ refuses a tool whose `ci.yml` has no such job: copy it from `files/`), and `add`
 that job used to run. In the same pull request, remove
 `publish = false` from `Cargo.toml` and link `RELEASING.md` from the tool's `AGENTS.md`. Merging it releases
 nothing: a release is dispatched by hand, from the newest commit of `main` that is green on its own, and needs the
-App's secrets, so the owner follows "Setting up a new tool" in `RELEASING.md` first. Then add the repository to
+App's secrets, so the owner does the rest of "Setting up a new tool" first. Then add the repository to
 `TOOLS` in `releases.py`.
 
 ## Keeping it true
