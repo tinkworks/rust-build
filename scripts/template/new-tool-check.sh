@@ -27,8 +27,18 @@ cd "$dir/my-tool"
 for t in lock-rules release-plan repo-rules; do grep -q "^$t " ci/tools.txt || fail "ci/tools.txt doesn't pin $t"; done
 ! git grep -nE 'uses: ' -- .github | grep -vE '@[0-9a-f]{40} # v?[0-9]' || fail "an action isn't pinned"
 
-# The release files fit what was scaffolded, and have their pins.
-"$root/.claude/skills/new-tool/releases.py" add "$dir/my-tool" >/dev/null
+# The release files fit what was scaffolded, and have their pins. `add` asks GitHub for the environment that keeps
+# the App's key to main: a stand-in answers.
+git remote add origin https://github.com/example/my-tool.git
+mkdir "$dir/bin"
+cat >"$dir/bin/gh" <<'EOF'
+#!/bin/sh
+[ "$2" = repos/example/my-tool/environments/app-broker/deployment-branch-policies ] || { echo "stand-in gh: $*" >&2; exit 1; }
+echo "branch main"
+EOF
+chmod +x "$dir/bin/gh"
+PATH="$dir/bin:$PATH" "$root/.claude/skills/new-tool/releases.py" add "$dir/my-tool" >/dev/null
+git remote remove origin
 ! grep -nE '(^|[^$])\{\{' RELEASING.md .github/workflows/release.yml .github/workflows/green.yml || fail "a placeholder is left in the release files"
 grep -q 'scope --base HEAD^1 --head HEAD' .github/workflows/ci.yml || fail "ci.yml can't judge the release's bump pull request alone"
 [[ ! -e scripts/bump-scope.py ]] || fail "scripts/bump-scope.py is left: release-plan scope replaced it"

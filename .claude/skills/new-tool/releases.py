@@ -7,7 +7,9 @@
     .claude/skills/new-tool/releases.py table            # which of the tools each repository uses
 
 `release/` holds RELEASING.md, the release workflow and the `green` branch's workflow. `add` fills in this
-template's action pins; the tool must pin release-plan 0.4.9 or later (the workflows run its `advance`, `gather`,
+template's action pins. It writes nothing until the tool's repository on GitHub (its `origin`) has the environment
+app-broker with one rule, the branch `main`: the workflows name it, and GitHub silently creates a missing one without
+any rule. It asks with `gh`. The tool must pin release-plan 0.4.9 or later (the workflows run its `advance`, `gather`,
 `lock`, `pick`, `bump --open-pr`, `publish-crate` and `brew` through scripts/pinned-binary.sh), and its ci.yml must have
 the `scope` job that runs `release-plan scope`, so the bump pull request can merge while main is red. It removes
 scripts/bump-scope.py, which `scope` replaced.
@@ -40,6 +42,8 @@ GONE = ("scripts/bump-scope.py",)
 # The release-plan the workflows need: the first with `brew --no-intel-mac` and `--no-readme`. Older ones have
 # `advance`, `gather`, `bump --open-pr`, `publish-crate` and the exported `scope` facts since 0.4.6.
 PLAN_SINCE = (0, 4, 9)
+# The environment that holds the App's key. Only the branch main may use it.
+KEY_ENVIRONMENT = "app-broker"
 # What the `scope` job of ci.yml runs.
 SCOPE = "scope --base HEAD^1 --head HEAD"
 # Every tool with releases.
@@ -96,7 +100,33 @@ def cannot_bump(ci_yml):
     return None
 
 
-def add(dest):
+def origin(dest):
+    """The tool's OWNER/NAME on GitHub, from its `origin` remote, or None."""
+    r = subprocess.run(
+        ["git", "-C", str(dest), "remote", "get-url", "origin"], stdin=subprocess.DEVNULL, capture_output=True, text=True
+    )
+    m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", r.stdout.strip())
+    return m[1] if r.returncode == 0 and m else None
+
+
+def cannot_guard(repo, api=None):
+    """Why the App's key wouldn't be kept to main in `repo`, or None: the workflows name the environment
+    app-broker, and GitHub silently creates a missing one, open to every branch. `repo` is None without an
+    `origin` on GitHub."""
+    if repo is None:
+        return "has no `origin` on GitHub to look for the environment app-broker in"
+    rules = (api or gh)(
+        f"repos/{repo}/environments/{KEY_ENVIRONMENT}/deployment-branch-policies",
+        "--jq", '.branch_policies[] | "\\(.type) \\(.name)"',
+    )
+    if rules is None:
+        return f"has no environment {KEY_ENVIRONMENT} with a branch rule in {repo}"
+    if rules.splitlines() != ["branch main"]:
+        return f"has the environment {KEY_ENVIRONMENT} in {repo}, but not for the branch main only"
+    return None
+
+
+def add(dest, api=None):
     if not (dest / "Cargo.toml").is_file():
         sys.exit(f"releases: {dest} isn't a tool: no Cargo.toml")
     tools = dest / "ci/tools.txt"
@@ -105,6 +135,8 @@ def add(dest):
     ci = dest / ".github/workflows/ci.yml"
     if why := cannot_bump(ci.read_text() if ci.is_file() else None):
         sys.exit(f"releases: the release's bump pull request needs ci.yml to judge it alone, and {dest} has {why}")
+    if why := cannot_guard(origin(dest), api):
+        sys.exit(f"releases: the workflows read the App's key in the environment {KEY_ENVIRONMENT}, and {dest} {why}: the owner sets it up first (RELEASING.md, Setting up a new tool, step 2). Nothing was written")
     known = pins()
     for src, rel in FILES.items():
         text = re.sub(r"\{\{action:([\w./-]+)\}\}", lambda m: m[1] + known[m[1]], src.read_text())

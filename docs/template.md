@@ -64,7 +64,10 @@ stripped yet: delete `crates/rb-jobs` or `crates/rb-db` by hand if you must, and
 what still refers to them.
 
 `app-broker.yml` and `ci-tick.yml` only work with the waaagh GitHub App (secrets `GH_APP_ID`,
-`GH_APP_PRIVATE_KEY`); delete both unless you install it.
+`GH_APP_PRIVATE_KEY`); delete both unless you install it. If you do, first add an environment called
+`app-broker` that only the branch `main` can use, without reviewers or custom protection rules, and put the two
+secrets there: `app-broker.yml` and `ci-refresh.yml` read them in it. GitHub silently creates a missing
+environment, without any rule, when a workflow that names it first runs.
 
 ## 4. Delete the template's own files
 
@@ -136,7 +139,9 @@ same rules as `init.py` (the template's own files in `scripts/template/` keep it
 `init.py` left them); `git apply --reject` applies what fits and leaves a `.rej` file for each
 hunk where your copy has moved on (a 3-way `-3` can't work: the patch's blob ids are the
 template's, its text is renamed). Take what
-fits, skip the rest, and `--mark` either way so the next list starts after it.
+fits, skip the rest, and `--mark` either way so the next list starts after it. In a project with
+`app-broker.yml`, `--patch` refuses changes that name the environment `app-broker` until it exists for
+`main` only (step 3); it asks with `gh`. An `update.sh` from before that check doesn't: look first.
 
 ## Transferring the repository
 
