@@ -33,7 +33,8 @@ head=refs/remotes/template/main
 git rev-parse -q --verify "$head^{commit}" >/dev/null || { echo "update: fetching the template gave no $head" >&2; exit 1; }
 
 if [[ -z "$commit" ]]; then
-  commit=$(git log --format='%H %T' "$head" | awk -v t="$tree" '$2 == t { print $1; exit }')
+  # awk reads to the end: if it stopped at the match, git could get SIGPIPE, and pipefail would end this script silently.
+  commit=$(git log --format='%H %T' "$head" | awk -v t="$tree" '$2 == t && !n++ { print $1 }')
   if [[ -z "$commit" ]]; then
     echo "update: no commit of $template has tree $tree (was the tree changed before init.py ran?)." >&2
     echo "Set commit = \"<sha>\" in $f to the template commit you started from." >&2
@@ -95,7 +96,7 @@ case "${1:-}" in
     # Workflows that read the App's key name the environment app-broker. GitHub silently creates a missing one,
     # open to every branch, so in a project with the App it has to be there first, for main only.
     if [[ -f .github/workflows/app-broker.yml ]] &&
-      grep -qE '^\+ +name: app-broker( |$)' <<<"$(git diff "$commit" "$head" -- .github/workflows)"; then
+      grep -qE '^\+ +name: app-broker( |$)' <<<"$(git diff --no-color "$commit" "$head" -- .github/workflows)"; then
       rules=$(gh api "repos/$repo/environments/app-broker/deployment-branch-policies" \
         --jq '.branch_policies[] | "\(.type) \(.name)"' 2>/dev/null) || rules=
       if [[ "$rules" != "branch main" ]]; then
@@ -104,7 +105,7 @@ case "${1:-}" in
         exit 1
       fi
     fi
-    git diff "$commit" "$head" -- "${paths[@]}" |
+    git diff --no-color "$commit" "$head" -- "${paths[@]}" |
       python3 "$(dirname "$0")/init.py" --filter --name "$name" --bin "$bin" --repo "$repo"
     ;;
   --mark)

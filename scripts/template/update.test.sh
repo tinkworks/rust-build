@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for update.sh --patch: a patch whose workflows name the environment app-broker is given to a project with the
 # App only when its environment lets in the branch main and nothing else. The template and the project are made up, and
-# gh is a stub, so no network. Run: bash scripts/template/update.test.sh (scripts/lint.sh `scripts` does).
+# gh is a stub, so no network. Also that a long history is no trouble. Run: bash scripts/template/update.test.sh (scripts/lint.sh `scripts` does).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -103,6 +103,28 @@ rm "$broker"
 patch main
 given "without the App" "+      name: app-broker # main only"
 [[ ! -s "$tmp/calls" ]] || fail "without the App: asked $(cat "$tmp/calls")"
+
+# With color.ui=always no line of the diff starts with `+`, so the environment wasn't seen and nothing was asked.
+git checkout -q -- "$broker"
+git config --global color.ui always
+answer 0
+refused "with color.ui=always"
+answer 0 branch:main
+patch main
+given "with color.ui=always, for main only" "+      name: app-broker # main only"
+git config --global --unset color.ui
+
+# The commit to start from is the newest one, and the history is longer than a pipe holds.
+for ((i = 1; i <= 2000; i++)); do
+  printf 'commit refs/heads/long\nmark :%d\ncommitter t <t@example.invalid> %d +0000\ndata 0\n' "$i" "$i"
+  ((i == 1)) || printf 'from :%d\n' "$((i - 1))"
+  printf 'M 100644 inline n\ndata %d\n%s\n' "${#i}" "$i"
+done | git -C "$template" fast-import --quiet
+sed "s/^commit = .*/tree = \"$(git -C "$template" rev-parse 'long^{tree}')\"/" .template.toml >"$tmp/toml"
+mv "$tmp/toml" .template.toml
+patch long
+[[ $code == 0 ]] || fail "a long history: exit $code, says '$(cat "$tmp/err")'"
+grep -qx "commit = \"$(git -C "$template" rev-parse long)\"" .template.toml || fail "a long history: $(cat .template.toml)"
 
 [[ $failures == 0 ]] || exit 1
 echo "update.test.sh: ok"
