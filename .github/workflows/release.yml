@@ -153,7 +153,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # the environments, for preflight.sh
+      actions: read # the environments, for `release-plan preflight`
     outputs:
       lock: ${{ needs.pick.outputs.lock }}
       tip: ${{ needs.pick.outputs.tip }}
@@ -191,7 +191,10 @@ jobs:
       # The SPDX expression for the image labels, from Cargo.toml (the one place it's chosen).
       - name: License
         id: license
-        run: echo "spdx=$(bash scripts/release/license.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          spdx=$("$plan" license)
+          echo "spdx=$spdx" >> "$GITHUB_OUTPUT"
       # The build matrix has a Windows leg, which ci-setup has no binary for: the pinned version is read here.
       - name: Pinned cargo-cyclonedx
         id: cyclonedx
@@ -204,7 +207,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LEVEL: ${{ steps.v.outputs.publish == 'true' && 'error' || 'warning' }}
-        run: bash scripts/release/preflight.sh "$LEVEL"
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" preflight "$LEVEL"
 
   # strip:web begin
   # The web UI, built once and embedded by every rb build (--features full includes web).
@@ -424,7 +429,9 @@ jobs:
       # `cargo binstall rb` reads apps/rb/Cargo.toml's templates: every target's URL and binary
       # path must name an archive and a file this run built.
       - name: cargo binstall metadata matches the archives
-        run: bash scripts/release/check-binstall.sh dist "$LABEL"
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" binstall --manifest apps/rb/Cargo.toml --bin rb --dist dist --label "$LABEL"
       # The formula is rendered on every run, so a missing archive or a wrong checksum shows up in dry runs.
       # In lower case, as Homebrew looks a formula up; release-plan makes the class from that name.
       - name: Homebrew formula renders

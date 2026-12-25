@@ -1560,7 +1560,7 @@ fn readme_cannot_link_a_missing_section() {
 
 /// The name prefixes CI's `test` job and scripts/prepush.sh skip when a change touches none of the
 /// release tests' inputs (`release` in ci-verdict.toml; the filter is scripts/ci/release-filter.sh).
-const RELEASE_TEST_PREFIXES: &[&str] = &["changelog_", "first_publish_", "publish_", "release_", "set_version_"];
+const RELEASE_TEST_PREFIXES: &[&str] = &["changelog_", "publish_", "release_", "set_version_"];
 
 /// What a release-script test calls: the helpers that run a script under scripts/release.
 const RELEASE_HARNESS: &[&str] = &["release_script(", "script("];
@@ -1628,10 +1628,10 @@ fn a_test_named_like_a_release_test_without_the_harness_is_found() {
     );
 }
 
-// The release scripts (set-version.sh, first-publish.sh, preflight.sh) with a release-plan stand-in
-// (crates.io publishing, README "Releases → crates.io"), run against throwaway workspaces: no network.
-// CI's `test` job and scripts/prepush.sh skip the tests named `changelog_`, `first_publish_`,
-// `publish_`, `release_` and `set_version_` when a change touches none of their inputs (`release` in
+// The release scripts (set-version.sh, notes.sh, package-cli.sh), with a release-plan stand-in
+// where they call it, run against throwaway workspaces: no network.
+// CI's `test` job and scripts/prepush.sh skip the tests named `changelog_`, `publish_`,
+// `release_` and `set_version_` when a change touches none of their inputs (`release` in
 // ci-verdict.toml): a release-script test takes one of those names, and no other test does.
 /// A fresh directory for one test, removed when it drops, on a failed assertion too (rb-testkit).
 #[cfg(unix)]
@@ -1658,88 +1658,6 @@ fn fake_release_plan(dir: &std::path::Path, answers: &str) -> String {
     write(&fake, &format!("#!/bin/sh\necho \"plan $*\" >> '{0}/plan-calls'\ncase \"$1 $2\" in\n{answers}\nesac\n", dir.display()));
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake release-plan");
     fake.display().to_string()
-}
-
-/// Runs preflight.sh at `level` in `ws`, with a release-plan stand-in that lists three publishable
-/// crates (`unpublished` never on the index) and a gh stand-in that answers 404 for the
-/// environments in `missing` and 200 for the rest. Returns (success, stdout).
-#[cfg(unix)]
-fn preflight_sh(ws: &std::path::Path, level: &str, missing: &[&str], unpublished: &[&str]) -> (bool, String) {
-    let unpub: String = unpublished.iter().map(|c| format!("{c}\n")).collect();
-    let plan = fake_release_plan(
-        ws,
-        &format!("'publish list') printf 'ab 0.2.0\\nabc 0.2.0\\nbeta 0.2.0\\n' ;;\n'publish unpublished') printf '%s' '{unpub}' ;;\n"),
-    );
-    let bin = ws.join("bin");
-    let mut gh = String::from("#!/bin/sh\ncase \"$2\" in\n");
-    for env in missing {
-        gh.push_str(&format!("  */environments/{env}) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\n"));
-    }
-    gh.push_str("esac\nexit 0\n");
-    write(&bin.join("gh"), &gh);
-    std::fs::set_permissions(bin.join("gh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake gh");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let out = std::process::Command::new("bash")
-        .arg(script("preflight.sh"))
-        .arg(level)
-        .current_dir(ws)
-        .env("PATH", path)
-        .env("RELEASE_PLAN", plan)
-        .env("GITHUB_REPOSITORY", "owner/repo")
-        .output()
-        .expect("run preflight.sh");
-    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-#[test]
-#[cfg(unix)]
-fn release_preflight_fails_on_unpublished_crates_and_warns_on_missing_environments() {
-    let ws = scratch("preflight");
-
-    let (ok, out) = preflight_sh(&ws, "error", &["crates-io"], &["beta"]);
-    assert!(!ok, "a release fails in its first job:\n{out}");
-    assert!(out.contains("::error::crates never published: beta "), "{out}");
-    assert!(out.contains("::warning::environment 'crates-io' is missing"), "a missing environment only warns: {out}");
-    assert!(!out.contains("'release' is missing"), "{out}");
-
-    let (ok, out) = preflight_sh(&ws, "warning", &["crates-io"], &["beta"]);
-    assert!(ok, "a dry run only warns:\n{out}");
-    assert!(out.contains("::warning::crates never published: beta "), "{out}");
-
-    let (ok, out) = preflight_sh(&ws, "error", &[], &[]);
-    assert!(ok, "{out}");
-    assert!(out.starts_with("release setup: ok (release crates-io;"), "{out}");
-
-    let (ok, out) = preflight_sh(&ws, "Error", &[], &[]);
-    assert!(!ok && out.is_empty(), "an unknown level is a usage error, not a silent pass: {out}");
-}
-
-#[test]
-#[cfg(unix)]
-fn first_publish_publishes_only_crates_the_index_has_never_seen() {
-    let ws = scratch("first-publish");
-    let plan =
-        fake_release_plan(&ws, "'publish unpublished') echo beta ;;\n'publish list') printf 'ab 0.2.0\\nabc 0.2.0\\nbeta 0.2.0\\n' ;;\n");
-    let calls = ws.join("calls");
-    let fake = ws.join("fake-cargo");
-    write(&fake, &format!("#!/bin/sh\necho \"$*\" >> '{}'\n", calls.display()));
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake cargo");
-    let out = std::process::Command::new("bash")
-        .arg(script("first-publish.sh"))
-        .current_dir(&ws)
-        .env("CARGO", &fake)
-        .env("RELEASE_PLAN", &plan)
-        .env("GITHUB_REPOSITORY", "owner/repo")
-        .output()
-        .expect("run first-publish.sh");
-    let calls = std::fs::read_to_string(&calls).unwrap_or_default();
-    let out = String::from_utf8_lossy(&out.stdout);
-    assert!(out.contains("Never published (1): beta "), "{out}");
-    assert_eq!(calls, "publish --locked -p beta\n", "only the never-published crate goes up with the token");
-    assert!(out.contains("https://crates.io/crates/beta/settings/new-trusted-publisher"), "{out}");
-    assert!(out.contains("Repository owner: owner   Repository name: repo"), "{out}");
-    let plan_calls = std::fs::read_to_string(ws.join("plan-calls")).unwrap_or_default();
-    assert!(plan_calls.contains("plan publish unpublished") && plan_calls.contains("plan publish list"), "{plan_calls}");
 }
 
 #[test]
@@ -1977,32 +1895,33 @@ fn binstall_metadata_names_the_packaged_archive() {
     let (code, _, err) = release_script(&dir, "package-cli.sh", &["0.2.0", target], &[]);
     assert_eq!(code, Some(0), "{err}");
 
-    let manifest = repo_root().join("apps/rb/Cargo.toml");
-    let manifest = manifest.to_str().expect("utf-8 path");
-    let env = [("MANIFEST", manifest), ("TARGETS", target)];
-    let (code, out, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
-    assert_eq!(code, Some(0), "{err}");
-    assert!(out.contains(&format!("rb-0.2.0-{target}.tar.gz → rb-0.2.0-{target}/rb")), "{out}");
-
-    // A `v` in the archive's directory (the tag has one, the archive doesn't) is caught.
-    let drifted = dir.join("drifted.toml");
-    write(&drifted, &repo_file("apps/rb/Cargo.toml").replace("-{ version }-{ target }/", "-v{ version }-{ target }/"));
-    let env = [("MANIFEST", drifted.to_str().expect("utf-8 path")), ("TARGETS", target)];
-    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
-    assert_eq!(code, Some(1));
-    assert!(err.contains(&format!("bin-dir rb-v0.2.0-{target}/rb is not in")), "{err}");
-
-    // A target with no archive in dist is caught too.
-    let env = [("MANIFEST", manifest), ("TARGETS", "aarch64-apple-darwin")];
-    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
+    // The two templates, filled in as `cargo binstall` does. release.yml checks every target's real archive
+    // (`release-plan binstall`); this finds a rename on the pull request that makes it.
+    let manifest = repo_file("apps/rb/Cargo.toml");
+    let section = manifest.split("\n[package.metadata.binstall]\n").nth(1).expect("a binstall section");
+    let section = section.split("\n[").next().unwrap_or(section);
+    // Not CARGO_PKG_NAME: a build tool other than cargo can set it to the test's own name.
+    let bin_name = "rb";
+    let template = |key: &str| {
+        let value = section.lines().find_map(|l| l.strip_prefix(&format!("{key} = \"")).and_then(|v| v.strip_suffix('"')));
+        let value = value.unwrap_or_else(|| panic!("no {key}"));
+        [("{ version }", "0.2.0"), ("{ target }", target), ("{ bin }", bin_name), ("{ binary-ext }", "")]
+            .iter()
+            .fold(value.to_owned(), |v, (from, to)| v.replace(from, to))
+    };
+    let url = template("pkg-url");
+    let archive = dir.join("dist").join(url.rsplit('/').next().expect("a file name"));
+    assert!(archive.is_file(), "pkg-url names {}, which package-cli.sh didn't make", archive.display());
+    let listed = std::process::Command::new("tar").arg("-tzf").arg(&archive).output().expect("run tar");
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let bin = template("bin-dir");
+    assert!(listed.lines().any(|l| l == bin), "bin-dir {bin} is not in the archive:\n{listed}");
 }
 
 /// The license is chosen once, in root Cargo.toml (`scripts/template/init.py --license` switches
 /// it): every manifest that names one, the license files and every crate's links to them, the
-/// README's License section, CONTRIBUTING, `deny.toml`'s allow list and the release metadata
-/// (`license.sh`) must all say the same.
+/// README's License section, CONTRIBUTING, and `deny.toml`'s allow list must all say the
+/// same. The release reads it from there too (`release-plan license`).
 #[test]
 #[cfg(unix)]
 fn license_is_one_choice_everywhere() {
@@ -2053,9 +1972,6 @@ fn license_is_one_choice_everywhere() {
     for id in allowed {
         assert!(deny.contains(&format!("\"{id}\",")), "deny.toml's license allow list lacks {id}");
     }
-
-    let (code, out, err) = release_script(&root, "license.sh", &[], &[]);
-    assert_eq!((code, out.trim()), (Some(0), spdx.as_str()), "{err}");
 }
 
 #[test]

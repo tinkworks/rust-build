@@ -44,7 +44,6 @@ rust_test(
     # read git's file list, which a remote machine doesn't have. `cargo t` runs them.
     args = [
         "--skip=binary_version_",
-        "--skip=first_publish_",
         "--skip=license_is_one_choice_",
         "--skip=publish_",
         "--skip=release_",
