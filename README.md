@@ -46,7 +46,7 @@ cargo binstall rb                                               # once `rb` is o
 ```
 
 The `[package.metadata.binstall]` block in `apps/rb/Cargo.toml` points at the release archives,
-and every release run checks it against them (`scripts/release/check-binstall.sh`). No release has
+and every release run checks it against them (`release-plan binstall`). No release has
 been published yet, so these commands work from the first release on. Until then, build from
 source with `cargo install --path apps/rb`.
 
@@ -455,16 +455,19 @@ What a crate needs before it can opt in:
 
 **First release, in this order** (before the first release that publishes a crate). Trusted
 publishing can't create a crate, so a crate crates.io has never seen would fail the release's last
-job; the `verify` job checks for that first (`scripts/release/preflight.sh`): an error on a
+job; the `verify` job checks for that first (`release-plan preflight`): an error on a
 release, a warning on a PR's dry run.
 
-1. Environments: `scripts/release/setup-github.sh` (creates `crates-io` with its rules).
+1. Environments: `scripts/release/setup-github.sh` (creates `crates-io` with its rules). Not `release-plan init
+   environments`, though the preflight's warning names it: that also lets `v*` tags deploy, and it doesn't
+   create `app-broker`.
 2. First publish with a token: a crates.io API token with the `publish-new` scope, given with
    `cargo login < token-file` (pasted into `cargo login`, it stays in the scrollback) or
-   `CARGO_REGISTRY_TOKEN`. Then `scripts/release/first-publish.sh` publishes the crates crates.io
+   `CARGO_REGISTRY_TOKEN`. Then
+   `"$(scripts/ci/pinned-binary.sh tinkworks/release-plan)" init first-publish` publishes the crates crates.io
    has never seen. crates.io allows 5 new crates at once, then about one every 10 minutes: for
    more than 5, rerun it at the time the 429 names (published crates are skipped).
-3. Trusted publishers: `first-publish.sh` ends by printing each crate's page and the values
+3. Trusted publishers: that command ends by printing each crate's page and the values
    (this repository, workflow `release.yml`, environment `crates-io`).
 4. Revoke the token.
 5. `make release`, only now.

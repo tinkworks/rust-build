@@ -37,8 +37,8 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license 
   (`MIT OR Apache-2.0`), `mit` or `apache` need their `LICENSE-*` files added first; each sets that
   license in every manifest, removes the other `LICENSE-*` files and each crate's link to them, and
   rewrites the README's License section and CONTRIBUTING's line. The release reads it from
-  `Cargo.toml` for the image labels (`scripts/release/license.sh`) and the Homebrew formula
-  (`release-plan brew`); an e2e test fails if the files or the labels' license disagree.
+  `Cargo.toml` for the image labels (`release-plan license`) and the Homebrew formula
+  (`release-plan brew`); an e2e test fails if the files disagree.
 
 It refuses a dirty tree, so `git diff` shows exactly what it did, and it records where the project
 came from in `.template.toml` (step 7). It rewrites every tracked text
@@ -159,6 +159,6 @@ identity checks compare the name exactly, so they turn off without failing. Repl
 - `.template.toml`'s `repo`.
 
 Outside the tree: crates.io trusted publishers name the repository, so re-add them under the new
-name (`scripts/release/first-publish.sh` prints the values); redo the environments and secrets if
+name (`release-plan init first-publish` prints the values); redo the environments and secrets if
 the repository was recreated rather than moved (step 5, step 6).
 
