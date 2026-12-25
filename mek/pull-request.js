@@ -30,6 +30,7 @@ const { rust } = await plan({
     "bazel/**", // strip:bazel
     "changelog.d/**",
     "ci/Dockerfile",
+    "ci/release-evidence.txt",
     "ci/vm/**",
     "docs/**",
     "fuzz/**", // strip:fuzz

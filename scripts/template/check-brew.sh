@@ -60,7 +60,11 @@ token_apart() {
     ran = check["steps"].index { |s| s["run"].to_s.include?("scripts/check.sh") } or abort "nothing runs the check of the tap"
     kept = check["steps"].index { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") } or abort "no upload"
     abort "the check of the tap runs before the formula is uploaded" if ran < kept
-    abort "homebrew does not wait for the check" unless push["needs"].include?("formula") && push["if"].include?("needs.formula.result == \x27success\x27")
+    # A failed check leaves the job `formula` green (continue-on-error): only the last line of the check says it passed.
+    abort "homebrew does not wait for the check" unless push["needs"].include?("formula") && push["if"].include?("needs.formula.outputs.ready == \x27true\x27")
+    said = check["steps"][ran]
+    abort "ready does not mean that the check passed" unless said["id"] == "check" && check.dig("outputs", "ready") == "${{ steps.check.outputs.ready }}" &&
+      said["run"].start_with?("set -euo pipefail\n") && said["run"].lines.last.include?("ready=true") && check["steps"].to_s.scan("ready=true").size == 1
     abort "homebrew has other steps than the download and the push" unless push["steps"].map { |s| s["uses"].to_s[/^[^@]*/] || "run" } == ["actions/download-artifact", ""]
     git = push["steps"].last["run"]
     abort "the push gives the token to any host" if git.match?(/credential\.helper="?\$/) || !git.include?("credential.https://github.com.helper=")

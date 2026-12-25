@@ -1,0 +1,16 @@
+# Which workflows that run on every push to main a release waits for (scripts/release/evidence.py): it tags the
+# newest commit where all of them passed. One line for each workflow with `push: branches: [main]`
+# (scripts/release/green.test.sh fails when one is missing):
+#
+#   always   it runs on every commit: the commit needs its own green run
+#   paths    it has a path filter: a commit without a run takes the run of the last commit that touched its paths
+#   no       it says nothing about what a release ships
+bazel.yml     no      # strip:bazel
+ci.yml        always
+devup.yml     no      # the local development stack
+hosts.yml     always
+miri.yml      paths   # strip:boundary-example
+reads.yml     no      # audits CI's own path rules
+strip.yml     no      # the template's components
+template.yml  no      # projects made from the template
+web.yml       paths   # strip:web

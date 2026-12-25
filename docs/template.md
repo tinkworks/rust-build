@@ -106,8 +106,8 @@ the new one:
 
 ## 6. Releases
 
-The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`
-and `crates-io` environments, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
+The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`,
+`crates-io` and `app-broker` environments, a GitHub App and its key, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
 variable), and the first crates.io publish if a crate opts in. For the tap, set `FORMULA_DESC` in
 `release.yml`: it is the formula's description, and `init.py` leaves the template's there. The
 formula is named after the repository, in lower case; on Linux it installs the musl build. If the tap
@@ -116,7 +116,7 @@ nothing if it fails; tinkworks' tap wants a row with the same description in its
 refuses a formula whose binary has another name than the repository. The tap has to be public: the
 release clones it without a token. An older release that is run again leaves a newer formula in the
 tap alone, with a warning.
-Then `make release VERSION=X.Y.Z`.
+Then `make release`.
 
 ## 7. Updating from the template
 

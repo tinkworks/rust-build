@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # One-time release setup, checked before anything builds: a release that would fail in its last
 # job (after every build) fails in the first, saying what to do. The release workflow's `verify`
-# job runs it as `error` for a release and `warning` for a dry run (the release PR), so a missing
-# step shows before the merge.
+# job runs it as `error` for a release and `warning` for a dry run (a PR that touches the release), so a
+# missing step shows early.
 #
 #   scripts/release/preflight.sh error|warning
 #
 # Checks: every publishable crate already has a version on crates.io (trusted publishing can't
 # create a crate; this one is an error). And the `release` environment (plus `crates-io`, when a
 # crate is publishable) exists: only ever a warning, since GitHub creates a missing environment
-# when a job first uses it, just without the deployment rules that keep it to `main` and `v*`.
+# when a job first uses it, just without the deployment rules that keep it to `main`.
 # Secrets can't be read with the workflow token, so HOMEBREW_TAP_TOKEN isn't checked.
 # Env: GITHUB_REPOSITORY (owner/name), GH_TOKEN; CARGO as for release-plan publish.
 set -euo pipefail

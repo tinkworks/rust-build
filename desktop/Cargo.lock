@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "rb-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3178,7 +3178,7 @@ dependencies = [
 
 [[package]]
 name = "rb-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -3187,7 +3187,7 @@ dependencies = [
 
 [[package]]
 name = "rb-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rb-client",
  "rb-core",
@@ -3201,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "rb-jobs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "prometheus-client",
  "rb-core",
@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "rb-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -3238,7 +3238,7 @@ dependencies = [
 
 [[package]]
 name = "rb-telemetry"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "http",
  "prometheus-client",
@@ -3249,7 +3249,7 @@ dependencies = [
 
 [[package]]
 name = "rb-tls"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rcgen",
  "rustls",
@@ -3260,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "rb-tokens"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "rb-core",

@@ -58,6 +58,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
   attestation. `lint` and `test` decide when a pull request is done, so what needs neither's build
   runs beside them ([C28](benchmarks.md#ci-wall-time)). The attestation had a job of its own until #167,
   which cost a pull request a sixth runner.
+- **`scope`** gets a runner only on the release's bump pull request (branch `release-bump`). When that changes
+  nothing but versions and the changelog (`scripts/release/scope.sh`, run from `main`), the other jobs are skipped,
+  so a red `main` can't hold the release lock. On every other run it is skipped, without a runner.
 - **`semver`** gets a runner only once a crate has a release. `static` looks that up, so from then on
   `semver` starts when `static` is done.
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
