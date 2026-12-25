@@ -5,6 +5,7 @@
 //! - [`event`]: what a CI event runs.
 //! - [`inputs`]: each job's input set: the tracked paths a change to which runs it, the set a result
 //!   cache key hashes (#105).
+//! - `ignore` (tests only): what `one-unit affected` ignores, checked against those reads (#344).
 //! - [`reads`]: files code reads from the checkout, and the audit that fails when a change to one
 //!   could skip the job that runs its reader.
 //! - [`trace`]: the files tests really read, from an strace log of a run, checked against those.
@@ -12,6 +13,8 @@
 
 pub mod event;
 pub mod git;
+#[cfg(test)]
+mod ignore;
 pub mod reads;
 pub mod rules;
 pub mod trace;

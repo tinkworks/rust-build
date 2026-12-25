@@ -86,6 +86,19 @@ environment, without any rule, when a workflow that names it first runs.
   or drop those sentences with them (`cargo t` checks that the README's row links resolve).
 - The README: replace the introduction and "Mapping from golang-build".
 
+Then fit `ignore` in the root `Cargo.toml` (`[workspace.metadata.one-unit]`) to what is left: the files
+outside every crate that `one-unit affected` may skip. `update.sh` brings it to a project made before it
+was there.
+
+- Drop the entries you don't have: one-unit answers 125 ("can't tell") to every change while one is missing.
+- Add your own, but no file a test reads. Below an ignored directory, name such a file in
+  `[package.metadata.one-unit] reads` of the crate whose test reads it; so too `README.md` or
+  `AGENTS.md`, which then run that crate's tests in place of a 125. `cargo t -p <name>-classify` fails when an
+  entry is missing or hides a read it knows of (from the sources and `ci/runtime-reads.txt`). A project
+  made before that check copies `crates/rb-classify/src/ignore.rs` too: `update.sh` doesn't carry it.
+- A change to ignored files alone is still 125: there is no crate to check. Run nothing then, as
+  `scripts/prepush.sh --quick` does. [How many merges get an answer](benchmarks.md#what-a-changed-crates-check-can-answer).
+
 ## 5. Repository settings
 
 The README's "Repository security" section lists what the template's own repository has on. On

@@ -19,6 +19,7 @@ CI machine says so in its machine column.
 | `m3max-busy` | Apple M3 Max (16 CPUs), 128 GiB RAM, macOS 26.6.2, rustc 1.99.1. A busy machine, not a quiet one: self-hosted CI runners were building on it, so compare the variants in a row with each other, not with other machines. |
 | `vm-4` | Lima VM limited to 4 vCPU and 16 GiB RAM on an Apple M3 Max laptop: Ubuntu 24.04 arm64, rustc 1.99.1, lld. Shaped like a GitHub-hosted runner, but with faster cores of another architecture: the same CI-warm `test` command takes 5.10 s here (U10) and about 8.5 s on `gha` (compile plus tests, C5). Three VMs ran at once, and unrelated CI jobs shared the host. |
 | `vm-8` | A VM of the pull request pool (`ci/vm/lima.yaml`): 8 vCPU and 12 GiB RAM on an Apple M3 Max laptop, Ubuntu 24.04 arm64, rustc 1.99.1. Other builds shared the host: its load average was 24–25 or more on 16 CPUs. |
+| `cloud-4c` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.80 GHz, 15 GiB RAM, Linux 6.18, rustc 1.100.1. A shared host. |
 
 ## Build loop
 
@@ -166,6 +167,21 @@ checkout of main at `6b34723`; an edit there is a real function-body change.
 | U12 | Run one already-built test, no cargo: `rb-core` unit · e2e | 2.2 · 5.1 ms | 20 each (2.1–2.5 · 4.7–5.2 ms) | 2026-12-12 | `m3max-busy` | `hyperfine -N --warmup 1 --runs 20 '<test binary in target/debug/deps> <test path> --exact'` |
 | U15 | Build every test binary with nothing changed: `web/dist` missing (a fresh checkout) · present | 850 · 389 ms | 5 each (787–944 · 358–417 ms) | 2026-12-12 | `m3max-busy` | `hyperfine --runs 5 --warmup 1 'cargo nextest run --no-run'`, then again after `mkdir web/dist` |
 | U16 | CI's static checks on one large file: actionlint on `ci.yml` · shellcheck on `prepush.sh` · rustfmt on `e2e.rs`; `cargo deny check`, whole graph | 104 · 222 · 46 ms; 562 ms | 10 each (102–107 · 215–226 · 45–47 · 554–578 ms) | 2026-12-16 | `m3max-busy` | `hyperfine --warmup 1 --runs 10` on `actionlint .github/workflows/ci.yml`, `shellcheck scripts/prepush.sh`, `rustfmt --check --edition 2024 apps/rb/tests/e2e.rs` (the toolchain's own binary), `cargo deny --locked check` |
+
+## What a changed-crates check can answer
+
+How many of a repository's last 50 merges to `main` get 125 ("can't tell") from `one-unit affected`,
+because a file outside every crate changed: without an ignore list, and with the default one in the
+root `Cargo.toml` (`[workspace.metadata.one-unit]`). The list is replayed on each merge, so A2–A4 show
+what those projects would gain by taking it as it is, before entries and `reads` of their own. A merge
+that changes no crate stays 125 with any list: one-unit has nothing to check there. Counts, not timings.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| A1 | rust-build at `e57a1eb`, merges that get 125: no list · default list | 48 · 43 of 50 (10 of the 43 change no crate) | 1 (a count) | 2026-12-25 | `cloud-4c` | `ONE_UNIT=<one-unit built from 29682ef> scripts/affected-share.sh` |
+| A2 | mek at `55421e3`, as A1 | 47 · 19 of 50 (0 change no crate) | 1 (a count) | 2026-12-25 | `cloud-4c` | as A1, with the clone's path as argument |
+| A3 | spectra at `0d90c82`, as A1 | 48 · 41 of 50 (16 change no crate) | 1 (a count) | 2026-12-25 | `cloud-4c` | as A2 |
+| A4 | waaagh at `22c8596`, as A1 | 50 · 46 of 50 (0 change no crate) | 1 (a count) | 2026-12-25 | `cloud-4c` | as A2 |
 
 ## Where an operation's time goes
 
