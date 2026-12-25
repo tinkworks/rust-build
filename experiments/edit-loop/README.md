@@ -3,7 +3,7 @@
 Question (#325, "Frontend"): after an edit in `sim-core`, rebuilding the test binaries takes about
 a minute. Where does it go, and what would make it much faster?
 
-All numbers: one 4 vCPU VM (Intel Xeon @ 2.20 GHz, 7.8 GB RAM, Linux 6.1), rustc and cargo 1.100.1,
+All numbers outside the rerun section: one 4 vCPU VM (Intel Xeon @ 2.20 GHz, 7.8 GB RAM, Linux 6.1), rustc and cargo 1.100.1,
 2026-12-20, simee at `c9192f6`, `cargo test --workspace --no-run`, nothing else running. "Edit" is a
 string literal changed inside a function body of `crates/sim-core/src/already.rs`, a new value every
 run. Medians of 5 runs unless the table says otherwise. The host drifts between sittings: the same
@@ -17,7 +17,43 @@ not repeat, so D is unproven, and so are E, F and C until rerun alternated with 
 sitting. Every run is in [`results/runs.txt`](results/runs.txt). This VM is about 1.5× slower than
 the one behind the 61 s of #324 (clean build 599 s here), so compare shares and ratios, not seconds.
 
-## Result
+## Rerun, alternated in one sitting (2026-12-25)
+
+This section replaces the "unproven" verdicts below. `alternate.sh` rebuilds every variant once per
+round in a rotating order, so the host's drift falls on all of them; each is compared with the
+baseline of the same round. Same simee commit and settings, another 4 vCPU VM (2.30 GHz, 15 GB RAM),
+7 rounds; every run is in [`results/alternated.txt`](results/alternated.txt), and the rows are J18 to
+J21 in [benchmarks.md](../../docs/benchmarks.md#compiler-backend).
+
+| Variant | Edit in `sim-core` (median) | Paired difference (range) | Test binaries | Verdict |
+| --- | --- | --- | --- | --- |
+| Baseline | 52.6 s | | 136, 5.9 GB | |
+| Merged tests | 45.4 s | **−11.6%** (−15.2 to −5.6) | 81, 3.7 GB | faster in all 7 rounds |
+| `unpacked` | 51.0 s | −2.5% (−3.4 to +0.9) | 136, 4.5 GB, and 1.3 GB of `.dwo` | no gain worth having |
+| Merged and `unpacked` | 44.8 s | −13.9% (−23.3 to −7.2) | 81, 2.8 GB, and 1.3 GB of `.dwo` | the merge's gain |
+| `debug = 0` (its own sitting, baseline 50.9 s) | 45.6 s | **−9.7%** (−13.8 to −8.4) | 136, 2.2 GB | faster in all 7 rounds; backtraces lose `file:line` |
+
+**What a merge costs: an edit in a test file** (a new `#[test]` in one file, 7 rounds):
+
+| File edited | One binary per file | Merged |
+| --- | --- | --- |
+| `simee-prototype`, 28 files, `opt-level` 2 | 2.2 s | 8.4 s |
+| `simee-rtc`, 5 files | 0.58 s | 0.83 s |
+| `apps/simee`, 13 files | 7.0 s | 4.5 s |
+| `apps/simee`, with the fix below | **0.98 s** | 2.2 s |
+
+**A build script without `rerun-if-changed`.** `apps/simee` was slow split because its `build.rs`
+prints no `cargo:rerun-if-changed`, so cargo reruns it when *any* file of the package changes, and
+then rebuilds the crate and all its test binaries. One line,
+`println!("cargo:rerun-if-changed=build.rs");`, takes a test edit there from 7.0 s to 0.98 s. The
+template's own build scripts already have it.
+
+**`.dwo` files and the CI cache.** Only workspace crates have them (`profile.dev.package."*"` sets
+`debug = false`), and simee's CI builds its tests with `--cargo-profile ci`, which sets `debug = false` for
+all: a `simee-prototype` build with that profile and `unpacked` wrote none. So its cache would not
+grow. The cost is local: 21,850 files, 1.3 GB.
+
+## Result of the first runs (2026-12-20)
 
 | Idea | Edit in `sim-core` (median, range) | vs baseline | Verdict |
 | --- | --- | --- | --- |
@@ -98,7 +134,7 @@ What it costs, found by doing it in a scratch clone:
   `simee-encode`). `camera_e2e` includes a support file by `#[path]` that expects to be a crate root,
   and `apps/emu` has an explicit `[[test]]`; both stayed separate.
 - **Rebuild of a test edit:** one merged binary recompiles every test file of the crate when any
-  one changes. Not measured here (the edit under test is in `sim-core`).
+  one changes: up to 4 times slower (see the rerun above).
 - **Skipping examples** (`--lib --bins --tests`) is safe only if no test runs an example binary;
   not checked in simee. No effect alone (B, within the drift); C's −10% is for the merge and this together.
 
@@ -143,21 +179,22 @@ Not measured: this VM has 4 vCPUs (`nproc`), the threshold was 8. #321 found no 
 
 ## 5. Recommendation, in order of gain
 
-For simee (numbers: `sim-core` body edit; G = all three together, **−35%**). Items 1 and 2 are
-unproven one by one (each beats only one of the two baselines by more than 17%, or neither; merging the
-tests gave −19% in one sitting and about 0% in the other): confirm each with a rerun alternated with the baseline
-in one sitting before adopting it; only the three together (G) beat both baselines by more than 17%.
+For simee, from the alternated rerun:
 
-1. **`debug = 0` in the edit loop (−15%, unproven; executables 7.0 → 2.5 GB), or `split-debuginfo =
-   "unpacked"` in `[profile.dev]` (−11%, unproven; clean build −18% with n=1; backtraces keep `file:line`,
-   checked on a small binary).** Linking is a third of the time and the 168 executables average 42 MB (15 MB with `debug = 0`).
-   Take `unpacked` as the default and `debug = 0` as an opt-in (`cargo --config`) for a local loop that doesn't read backtraces.
-   Not measured: CI cache size with `.dwo` files, `unpacked` combined with the merge.
-2. **Merge the integration tests of the 11 crates with two or more** (−10% for the merge and
-   skipping examples together, unproven), with the follow-ups above (nextest ids, `ci-scope.py`,
-   two scripts). Add `--lib --bins --tests` only after checking that no test runs an example.
-3. **Wait for `-Zpublic-api-hash` and cargo's early cutoff** (ceiling about −54%); revisit when
+1. **Add `rerun-if-changed` to `apps/simee/build.rs`**: a test edit there 7.0 s → 0.98 s, no cost.
+2. **`debug = 0` as a local opt-in** (`cargo --config`): −9.7% on a core edit, 5.9 → 2.2 GB of test
+   binaries, for a loop that doesn't read backtraces.
+3. **Merge integration tests where core edits are more common than test edits**: −11.6% on a core
+   edit for all 11 crates, but an edit in a merged test file costs more (0.58 → 0.83 s in a small
+   crate, 2.2 → 8.4 s in `simee-prototype`), with the follow-ups above (nextest ids, `ci-scope.py`,
+   two scripts). simee's `main` merged `simee-prototype` since: 27 of the 55 binaries this removes, so
+   less than −11.6% is left there; the rest wasn't measured alone.
+4. **Leave `split-debuginfo` as it is**: `unpacked` gives −2.5% and 1.3 GB of extra files. The −11%
+   of the first runs was the host's drift.
+5. **Wait for `-Zpublic-api-hash` and cargo's early cutoff** (ceiling about −54%); revisit when
    [rust#158844] lands on stable. Don't build a wrapper.
+
+Not measured: the parallel frontend on 8+ cores, and simee's own CI times.
 
 For the template: nothing measured here applies directly: I didn't run these on the template, whose
 link share is small (#324). The one general rule to add: a host `~/.cargo/config.toml` overrides the
@@ -166,6 +203,7 @@ manifest, so a benchmark script should set its own settings (`env.sh`).
 ## Files
 
 - `edit-bench.sh`: apply an edit (`noop`, `body`, `comment`, `iface`) and time the rebuild, n times.
+- `alternate.sh`: the same edit in several variants, alternated round by round (the rerun above).
 - `env.sh`: the settings simee's manifest asks for, whatever the host config says.
 - `phases-wrapper.sh`, `phases-summary.py`: the phase breakdown above.
 - `merge-tests.py`: the scratch test merge. `exe-size.sh`: count and size of the built executables.
