@@ -108,6 +108,39 @@ loom = { version = "0.7", default-features = false }
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 # strip:web end
 
+# Files no crate compiles and no test reads, so `one-unit affected` need not answer 125 ("can't tell")
+# when they change beside a crate. Paths from here, whole directories too, no globs. A file below a
+# directory here that a test does read is in the `[package.metadata.one-unit] reads` of the test's
+# crate, which goes first. rb-classify's tests check that, and that each entry exists: one-unit
+# answers 125 to every change when one doesn't. The rest of `scripts` and `.github/workflows` stay out:
+# tests read some of them. In a project made from the template: docs/template.md, step 4.
+[workspace.metadata.one-unit]
+ignore = [
+    ".claude",
+    ".editorconfig",
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE",
+    ".github/dependabot.yml",
+    ".github/home-repository",
+    ".github/labels.tsv",
+    ".github/pull_request_template.md",
+    ".shellcheckrc",
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "Makefile",
+    "SECURITY.md",
+    "_typos.toml",
+    "bacon.toml",
+    "bazel", # strip:bazel
+    "changelog.d",
+    "docs",
+    "experiments",
+    "fuzz", # strip:fuzz
+    "mek",
+    "scripts/template",
+    "web", # strip:web
+]
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 # `cfg(loom)`: loom model tests; `cfg(kani)`: Kani proof harnesses (docs/verification.md).
