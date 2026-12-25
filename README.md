@@ -348,8 +348,8 @@ Merging or tagging something never releases it. The steps are in `scripts/releas
   Creating it fails while it exists. Every later job checks that its run still holds it.
 - **Then it builds, tags and publishes:** the tag comes after every build and smoke test, on C, annotated
   `release: run <id>`. Tags never move. `rb --version` names the commit too (`rb 0.1.1 (7e4d46d5c1d8)`), since
-  other builds of `main` can carry the same version; a debug build prints the version alone. A `-` suffix in the version (`0.2.0-rc.1`) makes a prerelease: no
-  `latest`, no Homebrew.
+  other builds of `main` can carry the same version; a debug build prints the version alone. A `-` suffix in
+  the version (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.
 - **The bump pull request** (`release-bump`) moves `main` to the next patch version, and
   folds the fragments C had into [CHANGELOG.md](CHANGELOG.md); newer ones stay. Merge it: the next release
   starts only after that. CI checks only that it changes nothing else (`scripts/release/scope.sh`), so a red
