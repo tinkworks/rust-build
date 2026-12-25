@@ -24,7 +24,7 @@ same() { # same <description> <got> <want>
   fi
 }
 
-mkdir -p "$work/ws/src" "$work/home"
+mkdir -p "$work/ws/src" "$work/home" "$work/empty-home"
 cd "$work/ws"
 cat >Cargo.toml <<'T'
 [package]
@@ -75,7 +75,8 @@ B
 chmod +x "$work/build"
 want='-C codegen-units=16 -C debuginfo=line-tables-only -C incremental'
 export FLAGS=$work/flags
-"$work/build"
+# An empty home, not the caller's: a CI runner has a config that turns incremental off too.
+CARGO_HOME=$work/empty-home "$work/build"
 same "cargo without a host config" "$(cat "$FLAGS")" "$want"
 export CARGO_HOME=$work/home
 rm -rf target "$FLAGS"
