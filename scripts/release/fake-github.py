@@ -104,9 +104,9 @@ elif found := re.fullmatch(r"GET contents/(.+)", call):
     print(git("show", f"{query['ref']}:{found[1]}"))
     sys.exit(0)
 elif found := re.fullmatch(r"GET actions/workflows/([\w.-]+)/runs", call):
-    if query["event"] != "push" or query["branch"] != "main":
-        no("only main's push runs count")
-    runs = load("runs.json", {}).get(found[1], [])
+    if query["event"] not in ("push", "schedule") or query["branch"] != "main":
+        no("only main's push and scheduled runs count")
+    runs = [run for run in load("runs.json", {}).get(found[1], []) if run["event"] == query["event"]]
     answer = {"workflow_runs": [run for run in runs if query.get("head_sha", run["head_sha"]) == run["head_sha"]]}
 elif found := re.fullmatch(r"GET actions/runs/(\d+)", call):
     answer = load(f"run-{found[1]}.json", None) or no("Not Found (HTTP 404)")

@@ -74,13 +74,15 @@ merge() {
   GITHUB_SHA=$(git rev-parse HEAD)
   export GITHUB_SHA
 }
-# ran WORKFLOW CONCLUSION [SHA]: a run of a push, `running` for one that hasn't finished.
+# ran WORKFLOW CONCLUSION [SHA] [EVENT]: a run of a push, `running` for one that hasn't finished.
 ran() {
-  jq --arg w "$1" --arg c "$2" --arg s "${3:-$GITHUB_SHA}" '.[$w] = [{head_sha: $s, event: "push",
+  jq --arg w "$1" --arg c "$2" --arg s "${3:-$GITHUB_SHA}" --arg e "${4:-push}" '.[$w] = [{head_sha: $s, event: $e,
     status: (if $c == "running" then "in_progress" else "completed" end),
     conclusion: (if $c == "running" then null else $c end)}] + (.[$w] // [])' "$HUB/runs.json" >"$tmp/runs"
   mv "$tmp/runs" "$HUB/runs.json"
 }
+# A scheduled run at main's tip.
+sampled() { ran "$1" "$2" "$GITHUB_SHA" schedule; }
 green() { ran ci.yml success; ran hosts.yml success; if [[ "$(git log -1 --format=%s)" == one ]]; then ran pages.yml success; fi; }
 tagged() { git tag -a "v$1" -m "release: run $2" && git push -q origin "v$1"; }
 fragment() { echo "- $1" >"changelog.d/$1.added.md"; }
@@ -145,6 +147,39 @@ ran hosts.yml running
 refuses "hasn't finished" pick
 case="a rerun that passed counts, a second run of the commit"
 ran hosts.yml success
+picks "$GITHUB_SHA"
+
+fresh "a sample counts where the push's run was cancelled"
+green
+good=$GITHUB_SHA
+merge "cancelled while pending"
+ran ci.yml cancelled
+ran hosts.yml success
+picks "$good"
+sampled ci.yml failure
+picks "$good"
+sampled ci.yml success
+picks "$GITHUB_SHA"
+case="the next sample of the same commit is still going"
+sampled ci.yml running
+picks "$GITHUB_SHA"
+good=$GITHUB_SHA
+case="a sample says nothing about the other workflows"
+merge "hosts was cancelled too"
+ran ci.yml cancelled
+ran hosts.yml cancelled
+sampled ci.yml success
+picks "$good"
+case="a green sample doesn't undo the push's red run"
+merge "red, then a green sample"
+ran ci.yml failure
+ran hosts.yml success
+sampled ci.yml success
+picks "$good"
+case="a red nightly run of a workflow with a path filter decides nothing"
+merge "green, with a red nightly run"
+green
+sampled pages.yml failure
 picks "$GITHUB_SHA"
 
 fresh "limits, an override and a commit it must contain"

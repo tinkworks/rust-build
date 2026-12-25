@@ -92,8 +92,9 @@ than about one sample interval plus one CI duration without a commit whose own r
   default branch, and turns the schedule off in a public repository after 60 days without activity.
 - **Cost**: it also runs when nothing merged since the last one. Where runner minutes are billed, or main
   is quiet, make the `cron` in `ci.yml` rarer or remove `schedule:`; the bound grows with the interval.
-- **A release doesn't count it yet**: `release-plan gather pick` reads only the run of the push that made
-  a commit, not a scheduled or dispatched one.
+- **A release counts it** where the push's own CI run was cancelled or is missing
+  (`scripts/release/evidence.py`). It never undoes the push's red run. The commit still needs its own green
+  `hosts` run, which isn't sampled. The tools' release (`release-plan gather pick`) reads only push runs.
 
 ### Time to green
 
@@ -252,8 +253,9 @@ When `explain-red` names the merge that broke CI, its `newest-green` job (`scrip
 dispatches all of CI at the commit before that merge, so the newest commit known to pass is as close to
 the break as it can be. The run is in **CI dispatch**, titled `CI all at <sha>`: the title and the
 summary name the commit, since the run's own head is main's. It dispatches nothing when CI already passed at
-that commit, or was dispatched there before. If that run is red, something else was broken there too:
-explain-red doesn't follow a dispatched run, so read its summary. Only CI does this, not the other workflows.
+that commit, or was dispatched there before. explain-red doesn't follow a dispatched run, so if that run is
+red, read its summary. Either something else was broken there too, or main's workflow, which a dispatch
+runs, calls a script that the older commit doesn't have yet. Only CI does this, not the other workflows.
 
 The checks `lint`, `cross` and `test` run in `ci-verdict`'s own test suite; this repository tests the
 workflow wiring with `scripts/lint.sh` and `ci-verdict workflows --outside ci.yml:cache-prune`.
