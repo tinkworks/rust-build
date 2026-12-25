@@ -1,8 +1,9 @@
 name: CI
 
 # Pushes to main share one group that never cancels: while a run goes, the newest push waits and
-# replaces any older waiting one, so one run covers every merge since the last. A PR cancels its
-# own superseded runs. The Release workflow picks the commit it tags by this workflow's push runs on
+# replaces any older waiting one, so one run covers every merge since the last. A replaced run is
+# cancelled and its commit never gets a verdict of its own: on a busy main, one run finishes per CI
+# duration (RELEASING.md, "Sizing the limits"). A PR cancels its own superseded runs. The Release workflow picks the commit it tags by this workflow's push runs on
 # main. To find which commit broke one test, run it alone at a commit:
 #   gh workflow run ci.yml -f job=rust -f ref=<sha> -f test='test(=name)'
 on:
