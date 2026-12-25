@@ -29,7 +29,7 @@ publish = false
 # which `-p` subset you build: switching between `cargo test -p rb-core` and a full build doesn't
 # recompile shared deps. TLS uses `ring` everywhere: no aws-lc-sys (cmake + a large C build).
 # Internal crates carry an exact `=X.Y.Z` pin: crates.io resolves a published crate's internal deps
-# by it. scripts/release/set-version.sh (run by bump.sh) rewrites the pins with the version.
+# by it. scripts/release/set-version.sh (run by green.sh) rewrites the pins with the version.
 [workspace.dependencies]
 rb-core = { path = "crates/rb-core", version = "=0.1.1" }
 rb-tokens = { path = "crates/rb-tokens", version = "=0.1.1" }

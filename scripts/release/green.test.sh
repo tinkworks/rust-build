@@ -274,6 +274,8 @@ git diff --quiet HEAD || fail "it wrote $(git diff --name-only HEAD)"
 
 fresh "a pre-release"
 bash scripts/release/set-version.sh 0.2.0-rc.9
+sed -i.bak 's/0\.1\.1/0.2.0-rc.9/' Cargo.lock && rm Cargo.lock.bak
+printf '\n[[package]]\nname = "other"\nversion = "0.2.0-rc.9"\nsource = "registry"\n' >>Cargo.lock
 merge "a pre-release"
 green
 start
@@ -282,6 +284,8 @@ git fetch -q origin --tags
 must bump
 git fetch -q origin release-bump
 git show FETCH_HEAD:Cargo.toml | grep -q '^version = "0.2.0-rc.10"$' || fail "main didn't move to rc.10"
+[[ "$(git show FETCH_HEAD:Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p' | xargs)" == "0.2.0-rc.10 0.2.0-rc.9" ]] ||
+  fail "Cargo.lock doesn't move the workspace's crates, and only them: $(git show FETCH_HEAD:Cargo.lock)"
 
 fresh "scope: anything else gets a full run"
 other() {
