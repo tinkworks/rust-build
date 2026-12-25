@@ -311,6 +311,7 @@ fresh "a pre-release"
 bash scripts/release/set-version.sh 0.2.0-rc.9
 sed -i.bak 's/0\.1\.1/0.2.0-rc.9/' Cargo.lock && rm Cargo.lock.bak
 printf '\n[[package]]\nname = "other"\nversion = "0.2.0-rc.9"\nsource = "registry"\n' >>Cargo.lock
+fragment candidate
 merge "a pre-release"
 green
 start
@@ -321,6 +322,35 @@ git fetch -q origin release-bump
 git show FETCH_HEAD:Cargo.toml | grep -q '^version = "0.2.0-rc.10"$' || fail "main didn't move to rc.10"
 [[ "$(git show FETCH_HEAD:Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p' | xargs)" == "0.2.0-rc.10 0.2.0-rc.9" ]] ||
   fail "Cargo.lock doesn't move the workspace's crates, and only them: $(git show FETCH_HEAD:Cargo.lock)"
+is_bump() {
+  bash scripts/release/scope.sh "$1^" "$1" >"$tmp/log" 2>&1
+  grep -qx "only=$2" "$tmp/log" || fail "CI's scope isn't only=$2"
+}
+case="a pre-release's bump: CI takes it for one, and nothing else"
+git show FETCH_HEAD:CHANGELOG.md | grep -A4 '^## \[0\.2\.0-rc\.9\]' | grep -q '^- candidate$' || fail "the fragment isn't in the changelog"
+bumped=$(git rev-parse FETCH_HEAD)
+is_bump "$bumped" true
+git reset -q --hard
+for change in "echo '// more' >>app/src/lib.rs" "sed -i.bak '/^name = \"other\"/{n;s/rc.9/rc.10/;}' Cargo.lock" \
+  "sed -i.bak 's/rc\.10/rc.11/' Cargo.toml" "echo '# more' >>Cargo.toml"; do
+  case="a pre-release's bump with: $change"
+  git checkout -q --detach "$bumped"
+  eval "$change"
+  find . -name '*.bak' -delete
+  ! git diff --quiet || fail "it changes nothing"
+  git commit -qa --amend --no-edit
+  is_bump HEAD false
+done
+case="a pre-release's bump when main is past it: only the changelog"
+git checkout -q main
+bash scripts/release/set-version.sh 0.2.0
+sed -i.bak '/^name = "app"/{n;s/0\.2\.0-rc\.9/0.2.0/;}' Cargo.lock && rm Cargo.lock.bak
+merge "raises the version"
+must bump
+git fetch -q origin release-bump
+[[ "$(git diff --name-only HEAD FETCH_HEAD | xargs)" == "CHANGELOG.md changelog.d/candidate.added.md" ]] || fail "$(git diff --name-only HEAD FETCH_HEAD)"
+is_bump FETCH_HEAD true
+git reset -q --hard
 
 fresh "scope: anything else gets a full run"
 other() {
