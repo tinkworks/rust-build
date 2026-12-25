@@ -17,6 +17,8 @@ FROM rust:1.100.1-slim-bookworm AS build
 ARG PROFILE=dist
 # What releases ship: OpenTelemetry, Postgres, Valkey and the web UI. `--build-arg FEATURES=` for none.
 ARG FEATURES=full
+# The commit `rb --version` names, as a full SHA: `.git` isn't in the build context.
+ARG RB_COMMIT=
 WORKDIR /src
 COPY . .
 # strip:web begin
@@ -25,7 +27,7 @@ COPY --from=web /web/dist web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --locked --profile "$PROFILE" -p rb --features "$FEATURES" && cp "target/$PROFILE/rb" /rb
+    RB_COMMIT="$RB_COMMIT" cargo build --locked --profile "$PROFILE" -p rb --features "$FEATURES" && cp "target/$PROFILE/rb" /rb
 
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /rb /rb

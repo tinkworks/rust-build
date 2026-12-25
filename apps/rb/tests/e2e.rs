@@ -1690,6 +1690,36 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
 // notes.sh (README "Releases"), run against throwaway git repositories. scripts/release/green.test.sh has the rest
 // of the release: which commit, the lock, the tag and the bump.
 
+#[cfg(unix)]
+#[path = "../build.rs"]
+#[expect(dead_code, reason = "Cargo runs its `main`")]
+mod build_script;
+
+#[cfg(unix)]
+#[test]
+fn binary_version_names_the_commit_it_was_built_from() {
+    let scratch = rb_testkit::Scratch::new("version-commit");
+    let (repo, krate) = (scratch.path(), scratch.path().join("apps/rb"));
+    std::fs::create_dir_all(&krate).expect("crate dir");
+    std::fs::write(krate.join("Cargo.toml"), "").expect("manifest");
+    git(repo, &["init", "-q"]);
+    git(repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    assert_eq!(build_script::head(&krate), None, "a repository that doesn't track the crate isn't its source");
+
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "two"]);
+    let two = build_script::head(&krate).expect("a tracked crate has a commit");
+    assert_eq!(two, git(repo, &["rev-parse", "HEAD"]).trim());
+    assert_eq!(build_script::short(&two), two.get(..12));
+    assert_eq!(build_script::short("7e4d46d"), None, "an abbreviated SHA isn't a full one");
+
+    // What Cargo watches changes with the commit, or a rebuild would keep the old one.
+    let watched = build_script::head_file(&krate).expect("a file to watch");
+    let before = std::fs::read(&watched).expect("read");
+    git(repo, &["commit", "-q", "--allow-empty", "-m", "three"]);
+    assert_ne!(before, std::fs::read(&watched).expect("read"));
+}
+
 /// Runs `git args` in `dir` with a fixed identity; panics on failure. Returns stdout.
 #[cfg(unix)]
 fn git(dir: &std::path::Path, args: &[&str]) -> String {

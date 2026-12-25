@@ -474,6 +474,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       LABEL: ${{ needs.verify.outputs.label }}
       VERSION: ${{ needs.verify.outputs.version }}
+      SHA: ${{ needs.verify.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -492,13 +493,13 @@ jobs:
           path: dist
       - name: Smoke (host)
         if: ${{ !matrix.alpine }}
-        run: bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET"
+        run: bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET" "$SHA"
       - name: Smoke (Alpine, proves the musl binary is static)
         if: matrix.alpine
         run: |
-          docker run --rm -v "$PWD:/w" -w /w -e LABEL -e VERSION -e TARGET \
+          docker run --rm -v "$PWD:/w" -w /w -e LABEL -e VERSION -e TARGET -e SHA \
             alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
-            sh -c 'apk add --no-cache bash >/dev/null && bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET"'
+            sh -c 'apk add --no-cache bash >/dev/null && bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET" "$SHA"'
 
   # strip:desktop begin
   smoke-desktop:
@@ -596,6 +597,7 @@ jobs:
         run: |
           set -euo pipefail
           args=(--file ci/Dockerfile --platform "$PLATFORM"
+            --build-arg "RB_COMMIT=${SHA}"
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
             --label "org.opencontainers.image.revision=${SHA}"
             --label "org.opencontainers.image.version=${VERSION}"
@@ -619,7 +621,7 @@ jobs:
         run: |
           set -euo pipefail
           got=$(docker run --rm --entrypoint /rb "$REF" --version)
-          [[ "$got" == "rb $VERSION" ]] || { echo "::error::image reports '$got'"; exit 1; }
+          [[ "$got" == "rb $VERSION (${SHA:0:12})" ]] || { echo "::error::image reports '$got'"; exit 1; }
           user=$(docker image inspect "$REF" --format '{{.Config.User}}')
           [[ -n "$user" && "$user" != "root" && "$user" != "0" ]] || { echo "::error::image runs as root"; exit 1; }
           cid=$(docker run -d -p 127.0.0.1:18080:8080 "$REF")
