@@ -27,6 +27,12 @@ class BareBinary(unittest.TestCase):
     def test_lockfiles_get_no_bare_rule(self):
         self.assertEqual(rename('checksum = "rb"\n', path="Cargo.lock"), 'checksum = "rb"\n')
 
+    def test_this_file_keeps_the_names_it_tests_with(self):
+        # Renamed with its project, the inputs above no longer hold the names init.py looks for.
+        diff = "diff --git a/scripts/template/init_test.py b/scripts/template/init_test.py\n+rb serve\n"
+        table = init.rules("acme", "acme", "you", "acme-tools")
+        self.assertEqual(init.filter_diff(diff, table, "acme"), diff)
+
 
 if __name__ == "__main__":
     unittest.main()
