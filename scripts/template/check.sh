@@ -36,6 +36,12 @@ fi
 grep -q 'needs LICENSE-MIT, LICENSE-APACHE' <<<"$out" || { echo "check: unexpected failure: $out" >&2; exit 1; }
 [[ -z "$(git status --porcelain)" ]] || { echo "check: the failed init left changes" >&2; git status --short >&2; exit 1; }
 
+# With one name for both, as most projects have: the tests below expect "ac", which hides a renamed input.
+echo "== the template scripts' tests pass in a copy renamed with one name"
+python3 scripts/template/init.py --name acme --bin acme --repo example/acme-tools --strict --no-cargo
+bash scripts/template/strip.test.sh
+git reset -q --hard && git clean -fdq
+
 echo "== init"
 init
 commit init
