@@ -102,7 +102,7 @@ fn a_read_below_an_ignored_directory_must_be_in_its_crates_reads() {
 
 #[test]
 fn list_reads_one_table_and_skips_comments() {
-    let manifest = "[a]\nignore = [\n    \"no\",\n]\n[b.c]\n# why\nignore = [\n    # note\n    \"x\", # strip:web\n    \"y/z\",\n]\nother = [\n    \"no\",\n]\n";
+    let manifest = "[a]\nignore = [\n    \"no\",\n]\n[b.c]\n# why\nignore = [\n    # note\n    \"x\", # a note\n    \"y/z\",\n]\nother = [\n    \"no\",\n]\n";
     assert_eq!(list(manifest, "b.c", "ignore"), ["x", "y/z"]);
     assert_eq!(list(manifest, "b.c", "reads"), NONE);
     assert_eq!(list(manifest, "c", "ignore"), NONE);
