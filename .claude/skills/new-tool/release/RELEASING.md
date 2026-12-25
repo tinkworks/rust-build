@@ -83,6 +83,25 @@ The release doesn't depend on them: when one fails, the run is green all the sam
 The lock stays until `main` carries a version above the released one. Merge the bump pull request; the next
 dispatch sees that and deletes the lock. A release whose bump changes nothing deletes it at once.
 
+## Sizing the limits
+
+GitHub keeps one running and one waiting CI run on `main`, and a newer push cancels the waiting one. So when
+merges come faster than CI finishes, one commit gets a verdict per CI duration, however many merge. Just before
+a run finishes, the newest commit with a verdict is up to two CI durations old, and each red run in a row adds
+one more.
+
+- `RELEASE_MAX_HOURS`: at least (2 + the red runs in a row you accept) × the CI duration.
+- `RELEASE_MAX_COMMITS`: at least the merges per hour × `RELEASE_MAX_HOURS`, so the hours decide.
+
+For example, with a CI of 100 minutes, 18 merges an hour and two red runs in a row accepted, that is
+4 × 100 minutes, so 7 hours, and 18 × 7 = 126 commits. The default of 10 commits is 33 minutes of merges there,
+less than one CI run, so it would almost never find a green commit.
+
+In a busy repository, rely on the hours: they bound how old a release can be, while a number of commits means
+less time the faster `main` moves. In a quiet one, the defaults do. Wider limits only accept older evidence; a
+shorter CI gives newer. `pick` reads one CI run per commit it walks, so a very high commit limit costs API calls
+while `main` is red.
+
 ## The green branch
 
 `green` follows C between releases. After every green CI run on `main`, the `Green` workflow runs
@@ -167,7 +186,8 @@ Once, by the owner:
    makes annotated tags; don't tag a version by hand.
 4. Add an environment called `crates-io` that only `main` can use.
 5. Pin release-plan 0.4.9 or later in `ci/tools.txt` (`releases.py pin`).
-6. Optional: the repository variables `RELEASE_MAX_COMMITS` (10) and `RELEASE_MAX_HOURS` (24).
+6. Optional: the repository variables `RELEASE_MAX_COMMITS` (10) and `RELEASE_MAX_HOURS` (24). See "Sizing the
+   limits".
 7. Merge the release files with version 0.1.0 and dispatch Release. It makes the GitHub release, and only warns
    about crates.io: trusted publishing can't create a crate.
 8. Publish that commit by hand, with a crates.io token that can only publish new crates and expires in a day.

@@ -47,6 +47,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
   run, CI never falls behind, and no run is wasted on a commit that's already been superseded.
+  The price is evidence per commit: a commit whose run was replaced never gets a verdict of its own
+  ([The hourly sample](#the-hourly-sample)).
 - **`static`** is every check that builds nothing: formatting, `unsafe`, the written rules, workflows,
   shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
   time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
@@ -69,6 +71,26 @@ How CI is laid out, what a red main means and how to forward-fix it.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
+
+### The hourly sample
+
+GitHub keeps one running and one pending run per concurrency group. A third push cancels the pending
+run, even with `cancel-in-progress: false`. So on a busy main one push run finishes per CI duration, and
+every other commit's run is cancelled while pending.
+
+`ci.yml` therefore also runs on a schedule, every hour at main's tip. Each of those runs has a
+concurrency group of its own, so no push can cancel it. While the samples pass, main never goes longer
+than about one sample interval plus one CI duration without a commit whose own run passed.
+
+- **What it runs**: every job a push to main runs, but Kani. It saves no caches.
+- **When it's red**, [explain-red](#why-main-is-red-the-explain-red-issue) explains it like any scheduled
+  run. While main stays red, that is once an hour.
+- **Limits**: GitHub can start a scheduled run late, or drop one when it is busy. It runs only on the
+  default branch, and turns the schedule off in a public repository after 60 days without activity.
+- **Cost**: it also runs when nothing merged since the last one. Where runner minutes are billed, or main
+  is quiet, make the `cron` in `ci.yml` rarer or remove `schedule:`; the bound grows with the interval.
+- **A release doesn't count it yet**: `release-plan gather pick` reads only the run of the push that made
+  a commit, not a scheduled or dispatched one.
 
 ### Time to green
 
@@ -220,6 +242,15 @@ different workflows need no lock; the issue closes once none is red. "Run workfl
 ```bash
 GH_TOKEN=... ci-verdict explain <run-id> --repo owner/name
 ```
+
+#### The newest green commit
+
+When `explain-red` names the merge that broke CI, its `newest-green` job (`scripts/ci/newest-green.sh`)
+dispatches all of CI at the commit before that merge, so the newest commit known to pass is as close to
+the break as it can be. The run is in **CI dispatch**, titled `CI all at <sha>`: the title and the
+summary name the commit, since the run's own head is main's. It dispatches nothing when CI already passed at
+that commit, or was dispatched there before. If that run is red, something else was broken there too:
+explain-red doesn't follow a dispatched run, so read its summary. Only CI does this, not the other workflows.
 
 The checks `lint`, `cross` and `test` run in `ci-verdict`'s own test suite; this repository tests the
 workflow wiring with `scripts/lint.sh` and `ci-verdict workflows --outside ci.yml:cache-prune`.

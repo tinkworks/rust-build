@@ -1,4 +1,6 @@
 name: CI dispatch
+# The commit is in the title only: the run's own head is main's. scripts/ci/newest-green.sh looks for it.
+run-name: CI ${{ inputs.jobs || github.event.client_payload.jobs || 'all' }} at ${{ inputs.ref || github.event.client_payload.ref || github.ref_name }}
 
 # Any subset of CI's jobs at any branch, tag or commit, to bisect or forward-fix a red main or check
 # a pull request's branch: "Run workflow" (jobs, ref), or `scripts/ci/dispatch.sh ci <jobs> <ref>`
