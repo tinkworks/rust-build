@@ -7,7 +7,7 @@
 # Lists the crates crates.io has never seen and publishes those only (a new version of a crate that
 # is already there waits for the release; rerun this after a rate limit: published crates drop off
 # the list), then prints each crate's trusted-publisher page and
-# the values to enter. Afterwards revoke the token, then merge the release PR.
+# the values to enter. Afterwards revoke the token, then dispatch the release.
 #
 # The token: a crates.io API token with the publish-new scope, in CARGO_REGISTRY_TOKEN or from
 # `cargo login < token-file` (pasting it into `cargo login` leaves it in the scrollback). A token
@@ -49,4 +49,4 @@ echo "  Workflow filename: release.yml  Environment: crates-io"
 "$plan" publish list | while read -r name _; do
   echo "  https://crates.io/crates/$name/settings/new-trusted-publisher"
 done
-echo "Then revoke the token, and merge the release PR."
+echo "Then revoke the token, and dispatch the release."

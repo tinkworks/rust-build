@@ -102,6 +102,7 @@ known = {
   "secrets.HOMEBREW_TAP_TOKEN" => "tap", "runner.temp" => temp,
   "fromJSON(needs.verify.outputs.retention)" => "7",
   "needs.verify.outputs.tag" => "v#{ENV.fetch("v")}", "needs.verify.outputs.version" => ENV.fetch("v"),
+  "needs.verify.outputs.lock" => "", "needs.verify.outputs.tip" => ENV.fetch("GITHUB_SHA"), "inputs.override" => "",
   "needs.verify.outputs.sha" => `git rev-parse HEAD`.chomp, "needs.verify.outputs.license" => "MIT",
   "needs.verify.outputs.prerelease" => ENV.fetch("v").include?("-").to_s, "env.IMAGE" => flow.fetch("env")["IMAGE"],
 }
@@ -142,14 +143,14 @@ job.fetch("steps").each_with_index do |step, i|
   when "actions/attest"
     if with["subject-name"] # the image
       digest = with.fetch("subject-digest")[/\Asha256:(\h{64})\z/, 1] or abort "no digest"
-      File.open("#{hub}/attested", "a") { |f| f.puts "#{digest} image #{known["needs.verify.outputs.sha"]}" }
+      File.open("#{hub}/attested", "a") { |f| f.puts "#{digest} image #{ENV.fetch("GITHUB_SHA")}" }
       next
     end
     kind = with["sbom-path"] ? "sbom" : "provenance"
     sums = with["subject-checksums"] ? File.read(with["subject-checksums"]) : IO.popen(["sha256sum", with.fetch("subject-path")], &:read)
     abort "no subject" if sums.empty?
     abort "no SBOM" if with["sbom-path"] && !File.file?(with["sbom-path"])
-    File.open("#{hub}/attested", "a") { |f| sums.each_line { |l| f.puts "#{l.split.first} #{kind} #{known["needs.verify.outputs.sha"]}" } }
+    File.open("#{hub}/attested", "a") { |f| sums.each_line { |l| f.puts "#{l.split.first} #{kind} #{ENV.fetch("GITHUB_SHA")}" } }
   when ""
     out = "#{temp}/output"
     File.write(out, "")
@@ -166,6 +167,9 @@ RUBY
 job() {
   rm -rf "$work/checkout" "$work/temp"
   git clone -q "$work/project" "$work/checkout" && mkdir "$work/temp"
+  # The commit the run started from, which attestations name: main's tip, here the released commit itself.
+  GITHUB_SHA=$(git -C "$work/checkout" rev-parse HEAD)
+  export GITHUB_SHA
   (cd "$work/checkout" && ruby "$work/job.rb" "$work" "$hub" "$@") >"$work/log" 2>&1
 }
 must() { job "$@" || die "the job $1 failed"; }
@@ -198,8 +202,10 @@ fresh() {
   (cd "$work/tap" && git init -q && git add -A && git commit -qm tap)
   git clone -q --bare "$work/tap" "$work/tap.git"
 }
-# What the jobs before `release` leave: archives with $1 in the binary, so another $1 has other checksums.
+# What the jobs before `release` leave: the tag, and archives with $1 in the binary, so another $1 has other checksums.
 build() {
+  find "$hub/releases" -name json -exec cat {} + | jq -se 'any(.tag_name == "v" + env.v and (.draft | not))' >/dev/null ||
+    git rev-parse HEAD >"$hub/tags/v$v"
   local dir="$hub/artifacts/release-dist" stage="$work/stage" target name
   rm -rf "$dir" "$stage" && mkdir -p "$dir"
   for target in {aarch64,x86_64}-{apple-darwin,unknown-linux-gnu,unknown-linux-musl} x86_64-pc-windows-msvc; do
@@ -578,13 +584,13 @@ publish_one
 swapped="$bin-1.2.3-aarch64-apple-darwin.tar.gz"
 echo other >>"$(published)/files/$swapped"
 (cd "$(published)/files" && rm SHA256SUMS && sum -- * >"$work/SHA256SUMS" && mv "$work/SHA256SUMS" SHA256SUMS)
-refuses "built the published $swapped from"
+refuses "built the published $swapped in a run from"
 
 case="the same, on a last line without a newline"
 sums="$(published)/files/SHA256SUMS"
 { grep -v "  $swapped$" "$sums"; printf %s "$(grep "  $swapped$" "$sums")"; } >"$work/SHA256SUMS"
 mv "$work/SHA256SUMS" "$sums"
-refuses "built the published $swapped from"
+refuses "built the published $swapped in a run from"
 
 case="the same, and not in SHA256SUMS"
 grep -v "  $swapped$" "$sums" >"$work/SHA256SUMS"
@@ -603,6 +609,12 @@ fresh "the published files are this commit's, and the tag isn't"
 publish_one
 echo 1111111111111111111111111111111111111111 >"$hub/tags/v1.2.3"
 refuses "v1.2.3 is published on 1111111111111111111111111111111111111111, not"
+
+fresh "there is no tag"
+build one
+rm "$hub/tags/v1.2.3"
+refuses "there is no tag v1.2.3"
+[[ -z "$(ls "$hub/releases")" ]] || die "something was published"
 
 fresh "the tag is there already, on another commit"
 build one

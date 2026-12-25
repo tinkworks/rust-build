@@ -4,6 +4,9 @@ Research and proposal, 2026-11-21. Nothing here is implemented yet. The draft wo
 scripts below are meant to be copied into `.github/workflows/release.yml` and
 `scripts/release/` once the open questions at the end are settled.
 
+Since #255 a release is no longer started by a tag or a merged release PR: README "Releases" describes what
+replaced the trigger, `bump.sh` and the version gate below.
+
 ## TL;DR
 
 - **Trigger:** the owner pushes an immutable `vX.Y.Z[-pre]` tag (with `scripts/release/bump.sh`

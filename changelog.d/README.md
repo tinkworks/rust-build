@@ -1,7 +1,7 @@
 # Changelog fragments
 
 One file per user-visible change, folded into [CHANGELOG.md](../CHANGELOG.md) at release
-(`scripts/release/release.sh`, through `release-plan changelog cut`). A shared
+(`scripts/release/green.sh fold`, through `release-plan changelog cut`). A shared
 `## [Unreleased]` list conflicted between parallel PRs; separate files never do.
 
 - **Name:** `<slug>.<kind>.md`, where kind is `added`, `changed`, `deprecated`, `removed`,

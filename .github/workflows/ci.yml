@@ -42,10 +42,35 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
+  # The release's bump pull request (branch release-bump, .github/workflows/release.yml) holds the release lock
+  # until it merges. When its diff is only that (scripts/release/scope.sh), the jobs below don't run, so a red main
+  # can't hold the lock; anything else in it is a full run. No other pull request gets a runner here, or waits.
+  scope:
+    if: github.event_name == 'pull_request' && github.head_ref == 'release-bump' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.scope.outputs.only }}
+    steps:
+      # main as the pull request merges into it, never the pull request's files: the diff can't change its judge.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        run: |
+          set -euo pipefail
+          merge=$(git rev-parse HEAD)
+          git checkout -q --detach "$merge^1"
+          RELEASE_PLAN=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          export RELEASE_PLAN
+          bash scripts/release/scope.sh "$merge^1" "$merge" | tee -a "$GITHUB_OUTPUT"
+
   # Everything that builds nothing, at the same time on one runner (scripts/ci/together.sh): seconds.
   # One job, because each job of a pull request waits for a runner of its own.
   static:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
@@ -142,7 +167,8 @@ jobs:
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-lint', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -229,7 +255,8 @@ jobs:
   # The code for macOS and Windows, the loom tests and a pull request's attestation: a job of their own
   # because `lint` and `test` decide when a pull request is done, and these don't need what those two build.
   cross:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-cross', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -400,7 +427,7 @@ jobs:
   # it would hold a runner to find nothing.
   semver:
     needs: static
-    if: github.event_name == 'pull_request' && needs.static.outputs.released != ''
+    if: github.event_name == 'pull_request' && !cancelled() && needs.static.result == 'success' && needs.static.outputs.released != ''
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-semver', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
@@ -447,7 +474,8 @@ jobs:
 
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
   test:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -743,7 +771,7 @@ jobs:
   # the base it tested and whether main was red there too.
   ci:
     if: always()
-    needs: [static, lint, cross, features, semver, test, integration, coverage, build]
+    needs: [static, scope, lint, cross, features, semver, test, integration, coverage, build]
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

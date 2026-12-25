@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# plan.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. The pinned
-# release-plan (scripts/ci/pinned-binary.sh, https://github.com/tinkworks/release-plan) decides `mode`
-# and prints why, version, tag and prerelease. This says which event it was and adds what follows
-# from the mode: label, sha, epoch, publish, retention.
-# Env: EVENT, REF_TYPE, REF_NAME (github.*), BEFORE (push only: the commit main was at before the
-# push), HEAD_REF (pull_request only: the PR's branch; the checkout is its merge commit). Needs the
-# whole history and every tag.
-# Fails, with no mode, when release-plan can't decide: it never guesses a missing fact.
+# plan.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT: a dispatched run releases
+# $VERSION, the version green.sh picked; a pull request's run is a dry run, by the pinned release-plan
+# (scripts/ci/pinned-binary.sh, https://github.com/tinkworks/release-plan). Prints mode, why, version, tag and
+# prerelease, and what follows from the mode: label, sha, epoch, publish, retention.
+# Env: EVENT (github.event_name), VERSION (workflow_dispatch only).
+# Fails, with no mode, when a version disagrees or release-plan can't decide: it never guesses a missing fact.
+# shellcheck disable=SC2153 # the workflow sets VERSION
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan) || {
@@ -31,27 +30,16 @@ ask check ${manifests[@]+"${manifests[@]}"} >&2 || rc=$?
 ((rc != 1)) || echo "::error::can't release: run scripts/release/set-version.sh to make the versions agree" >&2
 ((rc == 0)) || exit "$rc"
 
-case "${EVENT:-}/${REF_TYPE:-}" in
-  push/tag) event=(tag "$REF_NAME") ;;
-  # --untagged: release any version without a tag, including the first release at the initial workspace version
-  # (a push cannot raise it) and a release retried by the next push after a failure before the tag. Needs every tag;
-  # the jobs that run this fetch-depth 0.
-  push/branch) event=(push --before "$BEFORE" --untagged) ;;
-  # HEAD^1 is the main GitHub merged the PR into. The event's base.sha can be older, and then other
-  # people's changes count as the PR's. The build paths are the files that decide how a release is
-  # built; one that no longer exists is an error. --untagged matches the push policy above, so a release
-  # PR for a version that was already on main still rehearses as a release.
-  pull_request/*)
-    event=(pr --branch "$HEAD_REF" --base "HEAD^1" --untagged
-      --build-path .github/workflows/release.yml
-      --build-path scripts/release/
-      --build-path ci/Dockerfile
-      --build-path .dockerignore)
+case "${EVENT:-}" in
+  # green.sh picked this commit and holds the lock for this version.
+  workflow_dispatch)
+    prerelease=false
+    if [[ "$VERSION" == *-* ]]; then prerelease=true; fi
+    decision=$(printf 'mode=release\nwhy=picked from main (green.sh)\nversion=%s\ntag=v%s\nprerelease=%s\n' "$VERSION" "$VERSION" "$prerelease")
     ;;
-  workflow_dispatch/*) event=(manual) ;;
-  *) echo "::error::plan.sh: no rule for EVENT=${EVENT:-} REF_TYPE=${REF_TYPE:-}" >&2; exit 2 ;;
+  pull_request) decision=$(ask manual) ;;
+  *) echo "::error::plan.sh: no rule for EVENT=${EVENT:-}" >&2; exit 2 ;;
 esac
-decision=$(ask "${event[@]}")
 
 field() { sed -n "s/^$1=//p" <<<"$decision"; }
 version=$(field version)
@@ -61,7 +49,7 @@ if [[ "$version" == *+* ]]; then
 fi
 sha=$(git rev-parse HEAD)
 if [[ "$(field mode)" == release ]]; then
-  publish=true label=$version retention=7
+  publish=true label=$version retention=30 # as long as a job can be rerun
 else
   publish=false label="$version-dev.$(date -u +%Y%m%d).${sha:0:7}" retention=14
 fi

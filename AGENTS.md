@@ -15,8 +15,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   control, with a reason.
 - User-visible changes add a fragment, `changelog.d/<slug>.<kind>.md` (kinds and format in
   `changelog.d/README.md`); never edit `CHANGELOG.md` directly. The `Changelog` check fails a PR
-  that changes shipped code without one, unless labeled `no-changelog`. `make release
-  VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
+  that changes shipped code without one, unless labeled `no-changelog`. `make release`
+  tags the newest green `main` commit, then a PR folds them in and raises the version.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits. Clippy checks it (`clippy.toml`).
 - Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the

@@ -110,6 +110,8 @@ needs_json() { # <jobs asked for>
     [[ "$asked" == all || ",$asked," == *",$j,"* ]] && picked=true
     if [[ "$cond" == "$(sel "$j")" ]]; then
       run=$picked
+    elif [[ "$cond" == "needs.scope.outputs.only != 'true' && !cancelled() && ($(sel "$j"))" ]]; then
+      run=$picked # `scope` is a pull request's: skipped, it has no output
     elif [[ "$cond" == "github.event_name != 'pull_request' && ($(sel "$j"))" ]]; then
       run=$picked
     elif [[ "$cond" == "github.event_name == 'pull_request'"* ]]; then

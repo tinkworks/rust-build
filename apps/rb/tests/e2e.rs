@@ -1769,8 +1769,8 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
 
-// The release-PR flow (README "Releases"): release.sh and notes.sh,
-// run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
+// notes.sh (README "Releases"), run against throwaway git repositories. scripts/release/green.test.sh has the rest
+// of the release: which commit, the lock, the tag and the bump.
 
 /// Runs `git args` in `dir` with a fixed identity; panics on failure. Returns stdout.
 #[cfg(unix)]
@@ -2028,111 +2028,9 @@ fn license_is_one_choice_everywhere() {
     assert_eq!((code, out.trim()), (Some(0), spdx.as_str()), "{err}");
 }
 
-/// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo, gh and
-/// release-plan that record their arguments (gh also keeps the PR body) in the origin's directory
-/// as `calls`. The release-plan one cuts nothing and prints a fixed section. Returns (repo, origin, env).
-#[cfg(unix)]
-fn release_pr_setup(name: &str, changelog: &str) -> (rb_testkit::Scratch, rb_testkit::Scratch, Vec<(String, String)>) {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = release_repo(name, changelog);
-    let origin = scratch(&format!("{name}-origin"));
-    git(&dir, &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")]);
-    git(&dir, &["remote", "add", "origin", origin.to_str().expect("utf-8 path")]);
-    git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    let calls = origin.join("calls");
-    let mut env = vec![("RELEASE_DATE".to_owned(), "2026-12-11".to_owned())];
-    for (tool, body) in [
-        ("cargo", format!("#!/bin/sh\necho \"cargo $*\" >> '{0}'\n", calls.display())),
-        (
-            "gh",
-            format!(
-                "#!/bin/sh\necho \"gh $*\" >> '{0}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --body-file ] && cat \"$2\" >> '{0}'; shift; done\n",
-                calls.display()
-            ),
-        ),
-    ] {
-        let fake = origin.join(tool);
-        write(&fake, &body);
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake");
-        env.push((tool.to_uppercase(), fake.display().to_string()));
-    }
-    let plan = fake_release_plan(&origin, "'changelog cut') exit 0 ;;\n'changelog section') printf '### Fixed\\n\\n- the thing\\n' ;;\n");
-    env.push(("RELEASE_PLAN".to_owned(), plan));
-    (dir, origin, env)
-}
-
 #[test]
 #[cfg(unix)]
-fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
-    let (dir, origin, env) = release_pr_setup("release-pr", CHANGELOG);
-    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    write(&dir.join("changelog.d/api.added.md"), "- a new API\n");
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-qm", "a change with a fragment"]);
-    git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
-    assert_eq!(code, Some(0), "{err}");
-
-    // The branch is on origin with the version and the pins moved; no tag anywhere.
-    let branch = git(&origin, &["rev-parse", "refs/heads/release/v0.2.0"]);
-    assert_eq!(git(&origin, &["log", "-1", "--format=%s", &branch]), "Release v0.2.0");
-    let toml = git(&origin, &["show", &format!("{branch}:Cargo.toml")]);
-    assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
-    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n")); // strip:desktop
-    assert_eq!(git(&origin, &["tag", "-l"]), "", "the release workflow makes the tag, not release.sh");
-    assert_eq!(git(&dir, &["tag", "-l"]), "");
-    // The changelog is release-plan's: release.sh asks it to cut and to print the PR body.
-    let plan_calls = std::fs::read_to_string(origin.join("plan-calls")).expect("read plan calls");
-    assert!(plan_calls.contains("plan changelog cut 0.2.0 2026-12-11\n"), "{plan_calls}");
-    assert!(plan_calls.contains("plan changelog section 0.2.0\n"), "{plan_calls}");
-
-    let calls = std::fs::read_to_string(origin.join("calls")).expect("read calls");
-    assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
-    assert!(
-        calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
-            && calls.ends_with(
-                "### Fixed\n\n- the thing\n\n---\n\nMerge once the Release workflow's dry run on this PR passes: merging publishes v0.2.0.\n"
-            ),
-        "the PR body is the changelog section and when to merge: {calls}"
-    );
-
-    // Again: the branch is already on origin.
-    git(&dir, &["switch", "-q", "--detach", "origin/main"]);
-    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("already on origin"), "{err}");
-}
-
-#[test]
-#[cfg(unix)]
-fn release_refuses_a_dirty_tree_an_existing_tag_or_a_malformed_version() {
-    let (dir, _origin, env) = release_pr_setup("release-refuse", CHANGELOG);
-    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let pushed = |dir: &std::path::Path| git(dir, &["ls-remote", "--heads", "origin", "release/*"]);
-
-    write(&dir.join("stray"), "x");
-    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("not clean"), "{err}");
-    std::fs::remove_file(dir.join("stray")).expect("remove stray");
-
-    // The tag only on origin (made by an earlier release) still counts.
-    git(&dir, &["tag", "v0.2.0"]);
-    git(&dir, &["push", "-q", "origin", "v0.2.0"]);
-    git(&dir, &["tag", "-d", "v0.2.0"]);
-    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("v0.2.0 exists"), "{err}");
-
-    let (code, _, _) = release_script(&dir, "release.sh", &["0.2"], &env);
-    assert_eq!(code, Some(2), "a malformed version is refused");
-    assert_eq!(pushed(&dir), "");
-}
-
-#[test]
-#[cfg(unix)]
-fn notes_cover_an_untagged_commit() {
-    // The release job writes notes before the tag exists, from the commit.
+fn notes_cover_the_commit_and_what_it_leaves_out() {
     let dir = release_repo("notes", CHANGELOG);
     git(&dir, &["tag", "v0.1.0"]);
     write(&dir.join("CHANGELOG.md"), &CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n"));
@@ -2143,6 +2041,17 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
+    assert!(!out.contains("Not in this release"), "{out}");
+
+    // Behind main: why, and what it leaves out.
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "a later merge"]);
+    let tip = git(&dir, &["rev-parse", "HEAD"]);
+    let env = [("GITHUB_REPOSITORY", "o/r"), ("RELEASE_PLAN", plan.as_str()), ("TIP", tip.as_str()), ("OVERRIDE", "a security fix")];
+    let (code, out, err) = release_script(&dir, "notes.sh", &["v0.2.0", &head], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("Released from a commit further behind main than usual: a security fix\n\n### Fixed\n"), "{out}");
+    let (released, left_out) = out.split_once("\n## Not in this release\n").expect("the merges left out");
+    assert!(!released.contains("a later merge") && left_out.contains("\n- a later merge ("), "{out}");
 }
 
 /// `scripts/leak-check.sh <cmd>` with its own temp dir, so the entries these checks plant never

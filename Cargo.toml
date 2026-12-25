@@ -14,7 +14,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.100"
 license = "FSL-1.1-ALv2"
@@ -31,20 +31,20 @@ publish = false
 # Internal crates carry an exact `=X.Y.Z` pin: crates.io resolves a published crate's internal deps
 # by it. scripts/release/set-version.sh (run by bump.sh) rewrites the pins with the version.
 [workspace.dependencies]
-rb-core = { path = "crates/rb-core", version = "=0.1.0" }
-rb-tokens = { path = "crates/rb-tokens", version = "=0.1.0" }
-rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
-rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
-rb-server = { path = "crates/rb-server", version = "=0.1.0" }
-rb-client = { path = "crates/rb-client", version = "=0.1.0" }
+rb-core = { path = "crates/rb-core", version = "=0.1.1" }
+rb-tokens = { path = "crates/rb-tokens", version = "=0.1.1" }
+rb-testkit = { path = "crates/rb-testkit", version = "=0.1.1" }
+rb-tls = { path = "crates/rb-tls", version = "=0.1.1" }
+rb-server = { path = "crates/rb-server", version = "=0.1.1" }
+rb-client = { path = "crates/rb-client", version = "=0.1.1" }
 # strip:tunnel begin
-rb-tunnel = { path = "crates/rb-tunnel", version = "=0.1.0" }
+rb-tunnel = { path = "crates/rb-tunnel", version = "=0.1.1" }
 # strip:tunnel end
-rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.0" }
-rb-db = { path = "crates/rb-db", version = "=0.1.0" }
-rb-jobs = { path = "crates/rb-jobs", version = "=0.1.0" }
+rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.1" }
+rb-db = { path = "crates/rb-db", version = "=0.1.1" }
+rb-jobs = { path = "crates/rb-jobs", version = "=0.1.1" }
 # strip:web begin
-rb-web = { path = "crates/rb-web", version = "=0.1.0" }
+rb-web = { path = "crates/rb-web", version = "=0.1.1" }
 # strip:web end
 
 anyhow = "1"

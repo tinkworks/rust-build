@@ -83,9 +83,8 @@ types-check:      ## fail if web/src/api/gen is stale (generates into target/typ
 	diff -r target/types-check web/src/api/gen
 
 # strip:web end
-release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
-	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z" >&2; exit 2; }
-	scripts/release/release.sh $(VERSION)
+release:          ## release the newest green main commit (OVERRIDE="why" past the limits, REQUIRE=<sha> it must contain)
+	gh workflow run release.yml --ref main -f "override=$(OVERRIDE)" -f "require=$(REQUIRE)"
 
 # strip:desktop begin
 .PHONY: desktop desktop-test desktop-snap
