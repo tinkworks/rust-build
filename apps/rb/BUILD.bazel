@@ -49,7 +49,7 @@ rust_test(
         "--skip=release_",
         "--skip=set_version_",
     ],
-    srcs = glob(["tests/**/*.rs"]),
+    srcs = glob(["tests/**/*.rs"]) + ["build.rs"],
     aliases = aliases(normal_dev = True, proc_macro_dev = True),
     crate_root = "tests/e2e.rs",
     data = [

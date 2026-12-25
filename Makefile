@@ -102,10 +102,10 @@ dist:             ## smallest, fastest binary (thin LTO, 1 CGU)
 	cargo build --profile dist -p rb
 
 docker:           ## shipping image (thin LTO)
-	docker build -f ci/Dockerfile -t rust-build:latest .
+	docker build -f ci/Dockerfile --build-arg RB_COMMIT="$$(git rev-parse HEAD)" -t rust-build:latest .
 
 docker-dev:       ## quick local image (release profile, incremental)
-	docker build -f ci/Dockerfile --build-arg PROFILE=release -t rust-build:dev .
+	docker build -f ci/Dockerfile --build-arg PROFILE=release --build-arg RB_COMMIT="$$(git rev-parse HEAD)" -t rust-build:dev .
 
 tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
 	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/ci-setup.sh tools binstall cargo-binstall)

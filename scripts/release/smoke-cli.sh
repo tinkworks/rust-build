@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# smoke-cli.sh <dist> <label> <version> <target>: verify, extract and exercise one rb archive.
+# smoke-cli.sh <dist> <label> <version> <target> <commit>: verify, extract and exercise one rb archive.
 # Runs under bash on Linux, macOS, Windows (Git Bash) and Alpine. rb ships no sidecar files: an
 # archive that gains one must add it to package-cli.sh and exercise it here.
 set -euo pipefail
-dist="$1" label="$2" version="$3" target="$4"
+dist="$1" label="$2" version="$3" target="$4" commit="$5"
 name="rb-${label}-${target}"
 case "$target" in
   *windows*) archive="$name.zip" exe=rb.exe ;;
@@ -22,7 +22,8 @@ cli="$work/$name/$exe"
 cd "$work"
 
 got="$("$cli" --version | tr -d '\r')"
-[[ "$got" == "rb $version" ]] || { echo "rb --version printed '$got', expected 'rb $version'" >&2; exit 1; }
+want="rb $version (${commit:0:12})"
+[[ "$got" == "$want" ]] || { echo "rb --version printed '$got', expected '$want'" >&2; exit 1; }
 
 port=$((20000 + RANDOM % 20000)); tls=$((port + 1))
 pids=()
