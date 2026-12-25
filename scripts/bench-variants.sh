@@ -12,11 +12,15 @@
 # default value isn't the same: CARGO_PROFILE_DEV_CODEGEN_UNITS=256 also applies to dependencies,
 # which get 16 by default.
 #
+# Every variant starts from the settings the workspace's Cargo.toml asks for, not the host's
+# ~/.cargo/config.toml (scripts/bench-env.py, Python 3.11); its own VAR=value settings win.
+#
 # Writes hyperfine JSON per variant and round to ${OUT:-target/bench-variants} (a directory of its
 # own: it refuses one that holds anything else, since it clears earlier results), prints each
 # variant's median and range over all rounds, and the load average before and after. hyperfine
 # runs CMD without a shell: wrap it in `sh -c '...'` if it needs expansion.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 rounds=2 runs=3 prepare=true conclude=true
 while getopts r:n:p:c: o; do
   case $o in r) rounds=$OPTARG ;; n) runs=$OPTARG ;; p) prepare=$OPTARG ;; c) conclude=$OPTARG ;; *) exit 2 ;; esac
@@ -39,18 +43,29 @@ done
 # Earlier invocations' results and target dirs would be pooled with, or warm, this one's.
 rm -rf "${out:?}"/v*-r*.json "${out:?}"/target-[0-9]*
 dir_of() { echo "$out/target-$1"; }
+# pinned VARIANT: sets `vars` to the pinned settings, then the variant's own.
+pinned() {
+  local pins own line
+  read -ra own <<<"$1"
+  pins=$("$here/bench-env.py" "${own[@]}" -- "$cmd")
+  # Not mapfile: macOS's bash 3.2 has none. Nothing to pin is one empty line.
+  vars=()
+  while IFS= read -r line; do [[ -z $line ]] || vars+=("$line"); done <<<"$pins"
+  vars+=("${own[@]}")
+}
 echo "load before: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
 i=0
 for v in "$@"; do
   # Built once untimed, so round 1 doesn't pay for the dependencies.
-  read -ra vars <<<"$v"
+  pinned "$v"
+  echo "settings: ${vars[*]}"
   env "${vars[@]}" CARGO_TARGET_DIR="$(dir_of $i)" bash -c "$cmd" >/dev/null 2>&1 || true
   i=$((i + 1))
 done
 for r in $(seq "$rounds"); do
   i=0
   for v in "$@"; do
-    read -ra vars <<<"$v"
+    pinned "$v"
     env "${vars[@]}" CARGO_TARGET_DIR="$(dir_of $i)" hyperfine --runs "$runs" --warmup 1 --style none \
       --prepare "$prepare" --conclude "$conclude" --export-json "$out/v$i-r$r.json" "$cmd" >/dev/null
     i=$((i + 1))

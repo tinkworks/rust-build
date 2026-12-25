@@ -441,4 +441,6 @@ scripts/ci/ci-setup.sh host prune       # just the pruning
 exports `RB_LOW_DISK=1` from `~/.profile` and `~/.bashrc`, and writes the settings to
 `$CARGO_HOME/config.toml`, so a plain `cargo t` in a later session gets them too (it leaves a
 config file it didn't write alone and prints the lines to add). Incremental builds are what make
-an edit-rebuild loop fast, so on a machine with room, leave the mode off.
+an edit-rebuild loop fast, so on a machine with room, leave the mode off. The benchmark scripts
+(`scripts/bench-build.sh`, `scripts/bench-variants.sh`) set the manifest's own settings over that
+file (`scripts/bench-env.py`).

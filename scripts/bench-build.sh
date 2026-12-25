@@ -12,9 +12,11 @@
 # repeat the first at the end: a host that drifted between them shows up as a different number.
 # Results go to ${OUT:-target/bench-build}/LABEL: clean.txt, summary.txt and the host's load.
 # The build goes to a new directory inside ${BENCH_TARGET_DIR:-${TMPDIR:-/tmp}}: only that one is deleted.
-# Needs hyperfine (>= 1.20) and git; the two files must be tracked and unmodified.
+# The build settings come from the workspace's Cargo.toml, not the host's ~/.cargo/config.toml
+# (scripts/bench-env.py); a VAR=value wins over them. host.txt lists what was set.
+# Needs hyperfine (>= 1.20), Python 3.11 and git; the two files must be tracked and unmodified.
 set -euo pipefail
-(($# >= 3)) || { sed -n 2,15p "$0" >&2; exit 2; }
+(($# >= 3)) || { sed -n 2,17p "$0" >&2; exit 2; }
 label=$1
 shift
 vars=()
@@ -30,14 +32,20 @@ core=${CORE_FILE:?set CORE_FILE to a file everything depends on}
 clean_runs=${CLEAN_RUNS:-3} runs=${RUNS:-3}
 git ls-files --error-unmatch -- "$leaf" "$core" >/dev/null || { echo "$leaf and $core must be tracked" >&2; exit 2; }
 git diff --quiet -- "$leaf" "$core" || { echo "$leaf or $core has changes; commit or restore them first" >&2; exit 2; }
+# macOS's bash 3.2 has no mapfile, and under `set -u` an empty array is unbound there.
+pinned=$("$(dirname "$0")/bench-env.py" ${vars[@]+"${vars[@]}"} -- "${cmd[@]}")
+pins=()
+while IFS= read -r line; do [[ -z $line ]] || pins+=("$line"); done <<<"$pinned"
+vars=(${pins[@]+"${pins[@]}"} ${vars[@]+"${vars[@]}"})
 out=${OUT:-target/bench-build}/$label
 mkdir -p "$out"
 dir=$(mktemp -d "${BENCH_TARGET_DIR:-${TMPDIR:-/tmp}}/bench-build.XXXXXX")
 : >"$out/clean.txt"
 : >"$out/summary.txt"
 trap 'git checkout -q -- "$leaf" "$core"; rm -rf "$dir"' EXIT
-build() { env "${vars[@]}" CARGO_TARGET_DIR="$dir" "${cmd[@]}" >"$out/last.log" 2>&1; }
+build() { env ${vars[@]+"${vars[@]}"} CARGO_TARGET_DIR="$dir" "${cmd[@]}" >"$out/last.log" 2>&1; }
 echo "load before: $(cut -d' ' -f1-3 /proc/loadavg)" >"$out/host.txt"
+echo "settings: ${vars[*]-}" >>"$out/host.txt"
 for i in $(seq "$clean_runs"); do
   rm -rf "$dir"
   start=$(date +%s.%N)
@@ -51,7 +59,7 @@ for scenario in noop leaf core; do
     leaf) prepare="echo '// b '\$RANDOM >> $leaf" ;;
     core) prepare="echo '// b '\$RANDOM >> $core" ;;
   esac
-  env "${vars[@]}" CARGO_TARGET_DIR="$dir" hyperfine --runs "$runs" --warmup 1 --style none \
+  env ${vars[@]+"${vars[@]}"} CARGO_TARGET_DIR="$dir" hyperfine --runs "$runs" --warmup 1 --style none \
     --prepare "$prepare" --conclude "git checkout -q -- $leaf $core" \
     --export-json "$out/$scenario.json" "$(printf '%q ' "${cmd[@]}")" >/dev/null
   python3 -I - "$out/$scenario.json" "$scenario" <<'PY' | tee -a "$out/summary.txt"

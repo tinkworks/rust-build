@@ -38,6 +38,12 @@ variant and the clean builds of the main contenders were alternated once more (J
 repeats differ by up to 10% (J2 against J3's second rust-lld run), which is why a result under
 10% is called unproven. `scripts/profile-summary.py` sums `-Zself-profile` output.
 
+A host's `~/.cargo/config.toml` beats the manifest's `[profile]`, so a machine in low-disk mode
+(incremental off, no debuginfo; `scripts/cloud-env-setup.sh` writes it) used to time another build
+without saying so. Both scripts now set what the workspace's `Cargo.toml` asks for through
+[`scripts/bench-env.py`](../scripts/bench-env.py) and record it. Package overrides, linkers, rustflags
+and a rustc wrapper in the host's config still apply: look there first when a number seems off.
+
 `hive-4`'s load average is not a clean figure: most of it is the previous variant's own build
 finishing. Nothing else ran on the VM. It was resized from 4 GiB to 16 GiB of memory between my
 first and second look; every timed run had 16 GiB.
