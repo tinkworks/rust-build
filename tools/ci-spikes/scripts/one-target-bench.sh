@@ -15,6 +15,14 @@ mkdir -p "$out"
 # x86_64 Linux links with rust-lld by default; do the same on arm64.
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Clink-arg=-fuse-ld=lld" CARGO_TERM_COLOR=never
 
+# pin [ARG...]: the settings Cargo.toml asks for, whatever the host's cargo config says, for a
+# `cargo test ARG...`. Call it in a subshell: another profile needs other settings.
+pin() {
+  local pins line
+  pins=$(scripts/bench-env.py -- cargo test "$@")
+  while read -r line; do export "${line?}"; done <<<"$pins"
+}
+
 cat >"$out/edit" <<'B'
 #!/usr/bin/env bash
 # edit FILE ANCHOR: put (or replace) one statement after the first line matching ANCHOR.
@@ -106,8 +114,8 @@ ci_rows() { # ci_rows PREFIX
   bench "$1-e2e-after-core" "$core" "cargo test --profile ci $one_e2e"
 }
 ci() {
-  ci_rows ci
-  (incremental; ci_rows inc)
+  (pin --profile ci; ci_rows ci)
+  (incremental; pin --profile ci; ci_rows inc)
   for d in target/ci target/inc/ci; do
     tar cf - "$d" | zstd -q -3 -T4 >"$out/${d//\//-}.tzst"
     echo "$d: $(du -sm "$d" | cut -f1) MB, $(($(stat -c %s "$out/${d//\//-}.tzst") / 1000000)) MB compressed"
@@ -121,9 +129,15 @@ checkout_rows() { # checkout_rows PREFIX
   bench "$1-e2e" "$out/touch-all" "cargo test --profile ci $one_e2e"
 }
 checkout() {
-  checkout_rows checkout-ci
-  (incremental; checkout_rows checkout-inc)
+  (pin --profile ci; checkout_rows checkout-ci)
+  (incremental; pin --profile ci; checkout_rows checkout-inc)
 }
 [[ $# -gt 0 ]] || set -- dev lint pr ci checkout
-for group in "$@"; do echo "== $group"; "$group"; done
+for group in "$@"; do
+  echo "== $group"
+  case $group in
+    ci | checkout) "$group" ;; # Each half pins its own.
+    *) (pin; "$group") ;;
+  esac
+done
 echo "raw results: $out"

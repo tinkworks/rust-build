@@ -8,6 +8,14 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 O=${OUT:?set OUT}; mkdir -p "$O"
 export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
+# pin [ARG...]: the settings Cargo.toml asks for, whatever the host's cargo config says, for a
+# `cargo test ARG...`. What is already set stays.
+pin() {
+  local pins line
+  pins=$("$here/../../../scripts/bench-env.py" -- cargo test "$@") || exit 1
+  while read -r line; do export "${line?}"; done <<<"$pins"
+}
+pin --profile ci
 # Every link goes through a wrapper that logs its wall time (RB_LINKLOG) and can swap the linker
 # (RB_LD); set it for every scenario so the fingerprints match.
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$here/timed-cc
@@ -41,7 +49,7 @@ hyperfine --runs 3 --prepare "cargo clean -q --profile ci $WS" --export-json "$O
 hyperfine --runs 5 --warmup 1 --export-json "$O/fmt.json" "cargo fmt --all --check"
 hyperfine --runs 5 --warmup 1 --export-json "$O/deny.json" "cargo deny --locked check"
 # An always-warm machine: dev profile, incremental on, after a one-line edit.
-(unset CARGO_INCREMENTAL; cargo nextest run --cargo-quiet --no-run
+(unset CARGO_INCREMENTAL; pin; cargo nextest run --cargo-quiet --no-run
  hyperfine --runs 5 --warmup 1 --export-json "$O/warm-dev.json" \
   --prepare 'echo "// bench $RANDOM" >> crates/rb-core/src/lib.rs' --conclude 'git checkout -q -- crates/rb-core/src/lib.rs' \
   -n 'rb-core edit, all tests' 'cargo nextest run --cargo-quiet' \
