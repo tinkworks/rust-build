@@ -116,7 +116,8 @@ step_missing() {
 
 # --quick's first check: `one-unit affected` (pinned in ci/tools.txt) lints the changed crates and
 # their users and tests the changed crates, on the dev profile. A changed file that no Rust check
-# needs (ci-verdict.toml) is passed as `--ignore`; one that a crate's tests read is in that crate's
+# needs (ci-verdict.toml) is passed as `--ignore`, on top of the root Cargo.toml's list
+# (`[workspace.metadata.one-unit]`); one that a crate's tests read is in that crate's
 # `[package.metadata.one-unit] reads`. Exit 0 skips clippy and test, 1 and 2 stop the gate, and
 # 125 (it can't tell) or any other code runs them as before: never a pass. When the test step would
 # leave out the e2e release-script tests (release_expr), the same filter goes to one-unit as
