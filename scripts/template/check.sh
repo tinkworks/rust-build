@@ -55,7 +55,8 @@ REPO_RULES_DIR="${REPO_RULES_DIR:-$root/target/tools}" scripts/ci/repo-rules.sh
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
 [[ "$(cat .github/home-repository)" == example/acme-tools ]] || { echo "check: .github/home-repository (the runner gate) was not renamed" >&2; exit 1; }
-[[ "$(bash scripts/release/license.sh)" == FSL-1.1-ALv2 && -f LICENSE-FSL.md && -L crates/acme-core/LICENSE-FSL.md ]] ||
+release_plan=$(PINNED_DIR="${PINNED_DIR:-$root/target/tools}" scripts/ci/pinned-binary.sh tinkworks/release-plan)
+[[ "$("$release_plan" license)" == FSL-1.1-ALv2 && -f LICENSE-FSL.md && -L crates/acme-core/LICENSE-FSL.md ]] ||
   { echo "check: init without --license did not keep FSL-1.1-ALv2" >&2; exit 1; }
 
 echo "== update.sh finds the template commit by its tree"

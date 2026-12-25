@@ -13,7 +13,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `static`, loom in `cross`) on their own files
   ([verification.md](verification.md#placement)), and `test` runs the e2e release-script tests
-  (`changelog_*`, `first_publish_*`, `publish_*`, `release_*`, `set_version_*`) only when their
+  (`changelog_*`, `publish_*`, `release_*`, `set_version_*`) only when their
   inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
   `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/ci-setup.sh`, `ci/tools.txt`) (benchmarks L18).
   The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
