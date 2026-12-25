@@ -24,6 +24,7 @@ nothing = [
     "changelog.d/**",
     "CHANGELOG.md",
     "ci/Dockerfile",
+    "ci/release-evidence.txt",
     "ci/vm/**",
     "CLAUDE.md",
     "docs/**",

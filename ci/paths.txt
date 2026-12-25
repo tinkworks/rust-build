@@ -101,6 +101,7 @@ repo-rules.toml                 unsafe
 .github/*.md                    -
 ci/vm/*                         -
 ci/Dockerfile                   -
+ci/release-evidence.txt         -
 Makefile                        -
 bacon.toml                      -
 _typos.toml                     -
