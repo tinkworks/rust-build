@@ -6,7 +6,8 @@
 Prints VAR=value lines for `env`: the settings the workspace's own Cargo.toml asks for, for the
 profile CMD builds with. A host's ~/.cargo/config.toml beats the manifest's [profile] and an
 environment variable beats both, so a host in low-disk mode (scripts/cloud-env-setup.sh:
-incremental off, no debuginfo) would otherwise time another build without a word.
+incremental off, no debuginfo) would otherwise time another build without a word. So would a
+shell with CI set: cargo (1.100) then turns incremental off.
 
 The arguments before `--` are the variant being measured: they win over a pin, and so does a
 variable that is already set, which is not printed again.

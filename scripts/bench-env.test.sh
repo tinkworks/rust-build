@@ -75,8 +75,8 @@ B
 chmod +x "$work/build"
 want='-C codegen-units=16 -C debuginfo=line-tables-only -C incremental'
 export FLAGS=$work/flags
-# An empty home, not the caller's: a CI runner has a config that turns incremental off too.
-CARGO_HOME=$work/empty-home "$work/build"
+# An empty home, not the caller's, and no CI variable: cargo turns incremental off when it is set.
+env -u CI CARGO_HOME="$work/empty-home" "$work/build"
 same "cargo without a host config" "$(cat "$FLAGS")" "$want"
 export CARGO_HOME=$work/home
 rm -rf target "$FLAGS"
@@ -100,8 +100,8 @@ BENCH_TARGET_DIR=$work OUT=$work/build-out LEAF_FILE=src/leaf.rs CORE_FILE=src/l
 same "bench-build.sh builds as the manifest says" "$(cat "$FLAGS")" "$want"
 same "bench-build.sh records the settings" "$(grep '^settings' "$work/build-out/base/host.txt")" "settings: $dev"
 rm -f "$FLAGS"
-OUT=$work/variants-out "$here/bench-variants.sh" -r 1 -n 1 -- "$work/build" -- RB_DEFAULT=1 CARGO_PROFILE_DEV_INCREMENTAL=false >/dev/null
-same "bench-variants.sh: the default, then a variant" "$(cat "$FLAGS")" \
+CI=true OUT=$work/variants-out "$here/bench-variants.sh" -r 1 -n 1 -- "$work/build" -- RB_DEFAULT=1 CARGO_PROFILE_DEV_INCREMENTAL=false >/dev/null
+same "bench-variants.sh: the default, then a variant, with CI set" "$(cat "$FLAGS")" \
   "$want"$'\n''-C codegen-units=16 -C debuginfo=line-tables-only'
 
 if ((fails)); then
