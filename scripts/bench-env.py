@@ -14,6 +14,8 @@ variable that is already set, which is not printed again.
 
 Not pinned, because no variable can restore the manifest's value: [profile.*.package] and
 [profile.*.build-override] tables, linkers, rustflags and a rustc wrapper in the host's config.
+Nor are its [profile.test] and [profile.bench], which cargo uses for test and bench targets: a pin
+there would beat a variant's CARGO_PROFILE_DEV_* setting.
 A key other than debug and incremental that the manifest leaves out isn't pinned either: naming
 cargo's default isn't the same as leaving it out (scripts/bench-variants.sh).
 """

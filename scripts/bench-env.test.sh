@@ -48,7 +48,7 @@ git init -q
 git add .
 git -c user.name=t -c user.email=t@example.invalid commit -q -m t
 
-pins() { "$here/bench-env.py" "$@" | paste -sd' '; }
+pins() { "$here/bench-env.py" "$@" | paste -sd' ' -; }
 dev='CARGO_BUILD_JOBS=default CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 CARGO_PROFILE_DEV_DEBUG=line-tables-only'
 ci='CARGO_BUILD_JOBS=default CARGO_INCREMENTAL=0 CARGO_PROFILE_CI_CODEGEN_UNITS=16 CARGO_PROFILE_CI_DEBUG=false'
 same "dev is what the manifest says" "$(pins -- cargo test --no-run)" "$dev"
@@ -70,7 +70,7 @@ same "an unknown profile is an error" "$status" 1
 printf '[build]\nincremental = false\njobs = 1\n[profile.dev]\ndebug = 0\n' >"$work/home/config.toml"
 cat >"$work/build" <<'B'
 #!/usr/bin/env bash
-cargo build --offline -v 2>&1 | grep -oE -e '-C (debuginfo|codegen-units)=[^ ]+|-C incremental' | sort | paste -sd' ' >>"$FLAGS"
+cargo build --offline -v 2>&1 | grep -oE -e '-C (debuginfo|codegen-units)=[^ ]+|-C incremental' | sort | paste -sd' ' - >>"$FLAGS"
 B
 chmod +x "$work/build"
 want='-C codegen-units=16 -C debuginfo=line-tables-only -C incremental'
@@ -103,6 +103,15 @@ rm -f "$FLAGS"
 CI=true OUT=$work/variants-out "$here/bench-variants.sh" -r 1 -n 1 -- "$work/build" -- RB_DEFAULT=1 CARGO_PROFILE_DEV_INCREMENTAL=false >/dev/null
 same "bench-variants.sh: the default, then a variant, with CI set" "$(cat "$FLAGS")" \
   "$want"$'\n''-C codegen-units=16 -C debuginfo=line-tables-only'
+rm -f "$FLAGS"
+CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 CARGO_PROFILE_DEV_DEBUG=line-tables-only \
+  OUT=$work/variants-out "$here/bench-variants.sh" -r 1 -n 1 -- "$work/build" -- RB_DEFAULT=1 RB_OTHER=1 >/dev/null
+same "bench-variants.sh: nothing left to pin" "$(sort -u "$FLAGS")" "-C codegen-units=16 -C debuginfo=line-tables-only"
+rm -f "$FLAGS"
+CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 CARGO_PROFILE_DEV_DEBUG=line-tables-only \
+  BENCH_TARGET_DIR=$work OUT=$work/build-out LEAF_FILE=src/leaf.rs CORE_FILE=src/lib.rs CLEAN_RUNS=1 \
+  "$here/bench-build.sh" set RB_DEFAULT=1 -- "$work/build" >/dev/null
+same "bench-build.sh: nothing left to pin" "$(cat "$FLAGS")" "-C codegen-units=16 -C debuginfo=line-tables-only"
 
 if ((fails)); then
   echo "$fails failed" >&2

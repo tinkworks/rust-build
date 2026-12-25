@@ -13,7 +13,7 @@ export CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
 pin() {
   local pins line
   pins=$("$here/../../../scripts/bench-env.py" -- cargo test "$@") || exit 1
-  while read -r line; do export "${line?}"; done <<<"$pins"
+  while read -r line; do [[ -z $line ]] || export "${line?}"; done <<<"$pins"
 }
 pin --profile ci
 # Every link goes through a wrapper that logs its wall time (RB_LINKLOG) and can swap the linker

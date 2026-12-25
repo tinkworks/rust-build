@@ -20,7 +20,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Clink-arg=-fuse-ld=lld
 pin() {
   local pins line
   pins=$(scripts/bench-env.py -- cargo test "$@")
-  while read -r line; do export "${line?}"; done <<<"$pins"
+  while read -r line; do [[ -z $line ]] || export "${line?}"; done <<<"$pins"
 }
 
 cat >"$out/edit" <<'B'

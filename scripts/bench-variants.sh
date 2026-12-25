@@ -45,10 +45,12 @@ rm -rf "${out:?}"/v*-r*.json "${out:?}"/target-[0-9]*
 dir_of() { echo "$out/target-$1"; }
 # pinned VARIANT: sets `vars` to the pinned settings, then the variant's own.
 pinned() {
-  local pins own
+  local pins own line
   read -ra own <<<"$1"
   pins=$("$here/bench-env.py" "${own[@]}" -- "$cmd")
-  mapfile -t vars <<<"$pins"
+  # Not mapfile: macOS's bash 3.2 has none. Nothing to pin is one empty line.
+  vars=()
+  while IFS= read -r line; do [[ -z $line ]] || vars+=("$line"); done <<<"$pins"
   vars+=("${own[@]}")
 }
 echo "load before: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
