@@ -1779,7 +1779,7 @@ mod build_script;
 
 #[cfg(unix)]
 #[test]
-fn release_binaries_name_the_commit_they_were_built_from() {
+fn binary_version_names_the_commit_it_was_built_from() {
     let scratch = rb_testkit::Scratch::new("version-commit");
     let (repo, krate) = (scratch.path(), scratch.path().join("apps/rb"));
     std::fs::create_dir_all(&krate).expect("crate dir");
