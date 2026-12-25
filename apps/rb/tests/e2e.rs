@@ -1870,10 +1870,12 @@ fn binstall_metadata_names_the_packaged_archive() {
     let manifest = repo_file("apps/rb/Cargo.toml");
     let section = manifest.split("\n[package.metadata.binstall]\n").nth(1).expect("a binstall section");
     let section = section.split("\n[").next().unwrap_or(section);
+    // Not CARGO_PKG_NAME: under Bazel that is the test's own name.
+    let bin_name = "rb";
     let template = |key: &str| {
         let value = section.lines().find_map(|l| l.strip_prefix(&format!("{key} = \"")).and_then(|v| v.strip_suffix('"')));
         let value = value.unwrap_or_else(|| panic!("no {key}"));
-        [("{ version }", "0.2.0"), ("{ target }", target), ("{ bin }", env!("CARGO_PKG_NAME")), ("{ binary-ext }", "")]
+        [("{ version }", "0.2.0"), ("{ target }", target), ("{ bin }", bin_name), ("{ binary-ext }", "")]
             .iter()
             .fold(value.to_owned(), |v, (from, to)| v.replace(from, to))
     };
