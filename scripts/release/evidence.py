@@ -5,8 +5,11 @@
 
 Writes main's first-parent commits to FILE, the tip first, one a line as `release-plan pick` reads
 them: `<sha> <unix time> <status>`. The status is success only when every workflow passed. Only
-push runs on main at exactly that commit count, by their latest attempt: a run started by hand, or
-a later commit's green run, says nothing about this one, and a cancelled run is no evidence.
+runs on main at exactly that commit count, by their latest attempt: a run started by hand, or a
+later commit's green run, says nothing about this one, and a cancelled run is no evidence.
+
+The push's run decides. On a busy main it is often cancelled while pending; then a scheduled run of
+an `always` workflow at that commit counts instead (docs/ci.md, "The hourly sample").
 
 It waits up to --wait-minutes for the tip's own runs. Env: GITHUB_REPOSITORY, and gh's token.
 Exit 2: it can't read a fact. It never guesses one.
@@ -27,6 +30,7 @@ LISTED = 100
 START_SECONDS = 300
 # The first of these that a workflow has is the commit's status.
 WORST_FIRST = ["failure", "cancelled", "none", "pending", "success"]
+DECIDED = ("failure", "success")
 
 
 def workflows(text):
@@ -81,13 +85,29 @@ def output(*command):
     return done.stdout
 
 
-def read_runs(name):
+def list_runs(name, event):
+    """[(sha, status)], newest first."""
     path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/{name}/runs"
-    page = json.loads(output("gh", "api", f"{path}?branch=main&event=push&per_page=100"))
+    page = json.loads(output("gh", "api", f"{path}?branch=main&event={event}&per_page=100"))
+    return [(run["head_sha"], verdict(run)) for run in page["workflow_runs"]]
+
+
+def read_runs(name, kind):
     runs = {}
     # Newest first: a second run at the same commit is older.
-    for run in page["workflow_runs"]:
-        runs.setdefault(run["head_sha"], verdict(run))
+    for sha, status in list_runs(name, "push"):
+        runs.setdefault(sha, status)
+    # With a path filter, no run means nothing to check: a nightly run (Miri's) must not decide there.
+    if kind != "always":
+        return runs
+    samples = {}
+    # A quiet main is sampled again and again: the newest finished run counts, not one still going.
+    for sha, status in list_runs(name, "schedule"):
+        if sha not in samples or (samples[sha] not in DECIDED and status in DECIDED):
+            samples[sha] = status
+    for sha, status in samples.items():
+        if runs.get(sha, "none") in ("none", "cancelled"):
+            runs[sha] = status
     return runs
 
 
@@ -107,7 +127,7 @@ def main():
 
     start = time.monotonic()
     while True:
-        each = statuses(shas, kinds, {name: read_runs(name) for name in kinds})
+        each = statuses(shas, kinds, {name: read_runs(name, kind) for name, kind in kinds.items()})
         tip, waited = overall(each[0]), time.monotonic() - start
         starting = tip == "none" and waited < START_SECONDS
         if not (tip == "pending" or starting) or waited >= args.wait_minutes * 60:

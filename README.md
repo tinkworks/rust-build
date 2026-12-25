@@ -338,7 +338,7 @@ Merging or tagging something never releases it. The steps are in `scripts/releas
 
 - **It picks C** (job `pick`), the newest `main` commit whose own post-merge runs are all green: the
   workflows that `ci/release-evidence.txt` names. Only runs of the push count, at exactly that commit, by
-  their latest attempt. A run started by hand, a cancelled one and a later commit's green run are no evidence. A
+  their latest attempt; where CI's was cancelled, the [hourly sample](docs/ci.md#the-hourly-sample) of that commit does. A run started by hand, a cancelled one and a later commit's green run are no evidence. A
   workflow with a path filter counts by its run at the last commit that touched its paths. If the tip's runs
   are still going it waits, up to 45 minutes. A C more than 10 commits or 24 hours behind the tip is refused,
   unless `OVERRIDE="reason"` says why (the variables `RELEASE_MAX_COMMITS` and `RELEASE_MAX_HOURS` change the
