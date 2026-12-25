@@ -1,6 +1,7 @@
 Measured 2026-12-25 with alternate.sh on one VM: Intel Xeon @ 2.30 GHz, 4 vCPUs, 15 GB RAM, Linux 6.18,
 rustc/cargo 1.100.1. Workspace: auto-mobile-oss/simee at c9192f6, `cargo test --workspace --no-run --locked`,
-env.sh settings, nothing else running (but see "test-file edits"). Columns: round, variant, seconds, crates compiled.
+env.sh settings, nothing else running but a few short file
+searches (grep, git show) in the second and third sittings. The host drifts: compare within a sitting. Columns: round, variant, seconds, crates compiled.
 baseline = as is; unpacked = split-debuginfo; merged = merge-tests.py; both = the two; debug0 = debug = 0.
 Paired = the variant against the baseline of the same round, median (range).
 

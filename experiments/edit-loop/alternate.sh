@@ -68,7 +68,10 @@ for v in "$@"; do
   f=$(target_file "$ws")
   [[ -f $f.orig ]] || { cp "$f" "$f.orig"; files+=("$f"); }
 done
-for v in "$@"; do echo "warm-up $(one 0 "$v")"; done
+for v in "$@"; do
+  warm=$(one 0 "$v") # on its own line: inside echo, a failed build would not stop the script
+  echo "warm-up $warm"
+done
 for ((r = 1; r <= rounds; r++)); do
   for ((i = 0; i < $#; i++)); do
     k=$(((i + r - 1) % $# + 1))
