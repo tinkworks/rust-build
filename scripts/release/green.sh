@@ -192,28 +192,13 @@ fold() {
   fold_one "$1" "$2" "$of"
 }
 
-# The version after a pre-release, which `release-plan bump` leaves to a person: rc.1 -> rc.2, rc -> rc.1.
-after_prerelease() {
-  local last=${1##*.}
-  if [[ "${1#*-}" == *.* && "$last" =~ ^[0-9]+$ ]]; then echo "${1%.*}.$((10#$last + 1))"; else echo "$1.1"; fi
-}
-
-# lock_version OLD NEW: root Cargo.lock's own crates (the packages without a `source`) move from OLD to NEW, as
-# `release-plan bump` does for X.Y.Z. An edit, since `cargo update` needs the registry's index.
-lock_version() {
-  OLD=$1 NEW=$2 perl -0pi -e 's/(\[\[package\]\]\nname = "[^"]+"\nversion = )"\Q$ENV{OLD}\E"\n(?!source)/$1"$ENV{NEW}"\n/g' Cargo.lock
-}
-
 bump() {
   local next pr owner=${GITHUB_REPOSITORY%%/*}
   plan gather tag --version "$VERSION"
   [[ "$(field tag-run)" == "$GITHUB_RUN_ID" ]] || refuse "v$VERSION's tag names run $(field tag-run): this run didn't release it"
   if [[ "$VERSION" == *-* ]]; then
     next=$(python3 -I -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-    if [[ "$next" == "$VERSION" ]]; then
-      next=$(after_prerelease "$VERSION")
-      lock_version "$VERSION" "$next"
-    fi
+    if [[ "$next" == "$VERSION" ]]; then next=$(bash scripts/release/next-prerelease.sh); fi
   else
     plan bump --released "$VERSION"
     next=$(field version)
