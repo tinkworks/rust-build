@@ -22,4 +22,6 @@ case "$(uname -s) $(uname -m)" in
   *) echo "ci-setup: no prebuilt binary for $(uname -sm); use Linux or an Apple-silicon Mac (ci/tools.txt lists the versions to install by hand)" >&2; exit 2 ;;
 esac
 bin=$(cd "$root" && scripts/ci/pinned-binary.sh tinkworks/ci-setup)
+# The path is relative to the root (target/tools/...), and the caller can be in another folder.
+[[ "$bin" == /* ]] || bin=$root/$bin
 exec "$bin" "$@"
