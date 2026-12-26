@@ -8,7 +8,7 @@ tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-mkdir -p "$tmp/bin" "$tmp/repo/scripts/ci" "$tmp/repo/ci" "$tmp/repo/desktop" "$tmp/repo/target/tools"
+mkdir -p "$tmp/bin" "$tmp/repo/scripts/ci" "$tmp/repo/ci" "$tmp/repo/sub" "$tmp/repo/target/tools"
 cp "$here/ci-setup.sh" "$tmp/repo/scripts/ci/"
 echo "ci-setup 1.0.0" >"$tmp/repo/ci/tools.txt"
 # The binary that was "downloaded" prints its folder and arguments.
@@ -29,12 +29,12 @@ cd "$tmp/repo"
 out=$(scripts/ci/ci-setup.sh apt a b 2>&1) || fail "from the root: $out"
 [[ "$out" == "$tmp/repo: apt a b" ]] || fail "from the root: $out"
 
-# As desktop.yml calls it.
-cd "$tmp/repo/desktop"
+# As a job with a working-directory calls it.
+cd "$tmp/repo/sub"
 out=$(../scripts/ci/ci-setup.sh apt a b 2>&1) || fail "from a subfolder: $out"
-[[ "$out" == "$tmp/repo/desktop: apt a b" ]] || fail "from a subfolder: $out"
+[[ "$out" == "$tmp/repo/sub: apt a b" ]] || fail "from a subfolder: $out"
 out=$(PINNED_DIR=$tmp/repo/target/tools ../scripts/ci/ci-setup.sh apt 2>&1) || fail "an absolute path: $out"
-[[ "$out" == "$tmp/repo/desktop: apt" ]] || fail "an absolute path: $out"
+[[ "$out" == "$tmp/repo/sub: apt" ]] || fail "an absolute path: $out"
 
 rc=0
 FAKE_RC=3 ../scripts/ci/ci-setup.sh apt 2>/dev/null || rc=$?
