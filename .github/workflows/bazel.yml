@@ -42,6 +42,18 @@ jobs:
             printf 'build:rbe --remote_executor=grpcs://%s.fly.dev\n' "$GROTZ_APP"
           } > user.bazelrc
           echo "config=--config=rbe" >> "$GITHUB_OUTPUT"
+      # What Bazel fetches before it can start: the Rust toolchain, the rules, the crates' sources, and which of
+      # them each lockfile needs (MODULE.bazel.lock). A run without it spends most of its time on that.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/bazel-repos
+            MODULE.bazel.lock
+          key: bazel-repos-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'Cargo.lock', 'bazel/*.patch') }}
       - env:
           CONFIG: ${{ steps.grotz.outputs.config }}
-        run: bazel test ${CONFIG:+"$CONFIG"} --config=clippy //...
+        run: bazel test --repository_cache="$HOME/.cache/bazel-repos" ${CONFIG:+"$CONFIG"} --config=clippy //...
+      - if: always()
+        run: |
+          du -sm ~/.cache/bazel-repos ~/.cache/bazel-repos/* ~/.cache/bazel-repos/*/* | sort -n | tail -30
+          ls -la MODULE.bazel.lock
