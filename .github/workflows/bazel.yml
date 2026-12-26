@@ -42,8 +42,9 @@ jobs:
             printf 'build:rbe --remote_executor=grpcs://%s.fly.dev\n' "$GROTZ_APP"
           } > user.bazelrc
           echo "config=--config=rbe" >> "$GITHUB_OUTPUT"
-      # What Bazel fetches before it can start: the Rust toolchain, the rules, the crates' sources, and which of
-      # them each lockfile needs (MODULE.bazel.lock). A run without it spends most of its time on that.
+      # What Bazel fetches before it can start: the rules, the crates' sources and the Rust toolchain, unpacked, and
+      # MODULE.bazel.lock, which says what each needs (git ignores it). A toolchain with no `sha256s` in MODULE.bazel
+      # isn't kept.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -52,13 +53,7 @@ jobs:
           key: bazel-repos-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'Cargo.lock', 'bazel/*.patch') }}
       - env:
           CONFIG: ${{ steps.grotz.outputs.config }}
-        run: bazel test --profile=/tmp/p.gz --repository_cache="$HOME/.cache/bazel-repos" ${CONFIG:+"$CONFIG"} --config=clippy //...
-      - if: always()
         run: |
-          du -sm ~/.cache/bazel-repos ~/.cache/bazel-repos/* | sort -n | tail
-          du -sm ~/.cache/bazel-repos/contents/*/* | sort -n | tail
-          python3 - <<'P'
-          import gzip, json
-          e = [x for x in json.load(gzip.open('/tmp/p.gz'))['traceEvents'] if x.get('dur', 0) > 1.5e6]
-          for x in sorted(e, key=lambda x: x['ts']): print('SPAN', round(x['ts']/1e6, 1), round(x['dur']/1e6, 1), x.get('cat'), x['name'][:150])
-          P
+          # rules_swift, which nothing here builds with, asks the runner's Swift compiler what it can do: 23 s.
+          sudo rm -f /usr/local/bin/swiftc
+          bazel test --repository_cache="$HOME/.cache/bazel-repos" ${CONFIG:+"$CONFIG"} --config=clippy //...
