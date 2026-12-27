@@ -17,7 +17,7 @@
 //! under a `target` or `.git` directory are build output and git's own, not inputs.
 
 use crate::reads::{Input, Read, covered, is_accepted, join, literal};
-use crate::rules::not_rust;
+use crate::rules::Rules;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The syscalls to trace, for `strace -e trace=…` (the ones [`Trace::record`] reads paths from,
@@ -197,14 +197,17 @@ fn quoted_path(args: &str) -> Option<String> {
     Some(format!("/{joined}"))
 }
 
-/// `binary::name` when an `execve` line starts a test: a binary under a `deps` directory run with
+/// `binary::name` when an `execve` line starts a test: a test binary cargo built, run with
 /// `--exact <name>`. The binary's hash suffix is dropped (`e2e-1a2b3c` is `e2e`).
+///
+/// nextest can start a test with a double spawn: the exec'd file is nextest itself
+/// (`/proc/self/exe`), the test binary is an argument after `--`, and the test's own arguments are
+/// one quoted element, as in `execve("/proc/self/exe", ["/proc/self/exe", "__double-spawn", "--",
+/// "<test binary>", "--exact <name> --nocapture", ...])`. Then the argument names the binary, and
+/// the cargo check is on it.
 fn test_name(rest: &str) -> Option<String> {
     let args = rest.strip_prefix("execve(")?;
     let (binary, after) = literal(args)?;
-    if !binary.contains("/deps/") {
-        return None;
-    }
     let mut list = after.trim_start().strip_prefix(',')?.trim_start().strip_prefix('[')?;
     let mut argv = Vec::new();
     while let Some((arg, next)) = literal(list) {
@@ -214,10 +217,54 @@ fn test_name(rest: &str) -> Option<String> {
             break;
         }
     }
-    let name = argv.iter().position(|a| a == "--exact").and_then(|i| argv.get(i + 1))?;
+    let name = exact_name(&argv)?;
+    let binary = if let Some(at) = argv.iter().position(|a| a == "__double-spawn") {
+        let after = argv.get(at..)?;
+        let dash = after.iter().position(|a| a == "--")?;
+        // A binary is a path; this rejects a flag (no test binary was given).
+        let binary = after.get(dash + 1)?;
+        if !binary.contains('/') {
+            return None;
+        }
+        binary.clone()
+    } else {
+        if !built_by_cargo(&binary) {
+            return None;
+        }
+        binary
+    };
     let file = binary.rsplit('/').next().unwrap_or(&binary);
     let stem = file.rsplit_once('-').map_or(file, |(s, _)| s);
     Some(format!("{stem}::{name}"))
+}
+
+/// The test name after `--exact`: its own argument, `--exact=<name>`, or the start of one that
+/// strace prints as a single quoted argument (`"--exact <name> --nocapture"`, as nextest's double
+/// spawn passes it).
+fn exact_name(argv: &[String]) -> Option<String> {
+    for (i, arg) in argv.iter().enumerate() {
+        if arg == "--exact" {
+            return argv.get(i + 1).filter(|name| !name.is_empty()).cloned();
+        }
+        if let Some(rest) = arg.strip_prefix("--exact ").or_else(|| arg.strip_prefix("--exact=")) {
+            let name = rest.split_whitespace().next().unwrap_or("");
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Whether a binary is in one of cargo's unit directories: `<profile>/build/<package>/<hash>/out/`
+/// since cargo 1.100 (#273), `<profile>/deps/` before.
+fn built_by_cargo(binary: &str) -> bool {
+    if binary.contains("/deps/") {
+        return true;
+    }
+    let mut dirs = binary.rsplit('/').skip(1);
+    let (out, hash, _package, build) = (dirs.next(), dirs.next(), dirs.next(), dirs.next());
+    out == Some("out") && build == Some("build") && hash.is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Why a traced read is a finding.
@@ -253,7 +300,7 @@ fn declares(input: &Input, path: &str) -> bool {
 /// The audit: each traced read whose change could skip its reader, or that nothing declares.
 /// `reads` are the scan's and the declarations' ([`crate::audit_checkout`]); `accepted` the
 /// `!path` lines, which a trace may read freely.
-pub fn audit(traced: &[Traced], reads: &[Read], tracked: &[String], accepted: &[String]) -> Vec<Finding> {
+pub fn audit(rules: &Rules, traced: &[Traced], reads: &[Read], tracked: &[String], accepted: &[String]) -> Vec<Finding> {
     let mut out = Vec::new();
     for t in traced {
         if is_accepted(&t.path, accepted) {
@@ -264,7 +311,7 @@ pub fn audit(traced: &[Traced], reads: &[Read], tracked: &[String], accepted: &[
         if is_dir && t.access == Access::Probe {
             continue;
         }
-        let skipped = covered(&Input::Path(t.path.clone()), tracked).into_iter().find(|p| not_rust(p) && !is_accepted(p, accepted));
+        let skipped = covered(&Input::Path(t.path.clone()), tracked).into_iter().find(|p| rules.not_rust(p) && !is_accepted(p, accepted));
         let problem = match skipped {
             Some(p) => Problem::Skippable(p),
             None if !reads.iter().any(|r| declares(&r.input, &t.path)) => Problem::Undeclared,
@@ -293,6 +340,7 @@ pub fn render(f: &Finding) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::checkout_rules;
 
     const ROOT: &str = "/w/repo";
 
@@ -356,6 +404,27 @@ mod tests {
         assert_eq!(test_name("execve(\"/t/deps/e2e-ab\", [\"e2e\", \"--list\"], 0x0) = 0"), None);
         assert_eq!(test_name("execve(\"/usr/bin/cargo\", [\"cargo\", \"--exact\", \"x\"], 0x0) = 0"), None);
         assert_eq!(test_name("execve(\"/t/deps/e2e\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0").as_deref(), Some("e2e::x"));
+        // Cargo 1.100's layout (#273): the unit's own out/ directory.
+        let unit = "execve(\"/t/ci/build/rb/0123456789abcdef/out/e2e-0123456789abcdef\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0";
+        assert_eq!(test_name(unit).as_deref(), Some("e2e::x"));
+        assert_eq!(test_name("execve(\"/t/ci/build/rb/xyz/out/e2e-ab\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0"), None);
+        assert_eq!(test_name("execve(\"/t/ci/e2e-ab\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0"), None);
+        // nextest's double spawn: the test binary is an argument after `--`, not the exec'd file
+        // (`/proc/self/exe` is nextest itself), and the remaining arguments are one quoted element.
+        let double = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \
+                      \"/w/repo/target/ci/build/rb/50f8/out/e2e-50f8\", \
+                      \"--exact readme_is_tidy --nocapture\"], 0x0) = 0";
+        assert_eq!(test_name(double).as_deref(), Some("e2e::readme_is_tidy"));
+        let separate = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \
+                        \"/w/repo/target/ci/build/rb/50f8/out/e2e-50f8\", \
+                        \"--exact\", \"readme_is_tidy\"], 0x0) = 0";
+        assert_eq!(test_name(separate).as_deref(), Some("e2e::readme_is_tidy"));
+        let equals = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \
+                       \"/w/repo/target/ci/build/rb/50f8/out/e2e-50f8\", \"--exact=readme_is_tidy\"], 0x0) = 0";
+        assert_eq!(test_name(equals).as_deref(), Some("e2e::readme_is_tidy"));
+        // No test binary after `--`: nothing starts.
+        let empty = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \"--exact\", \"x\"], 0x0) = 0";
+        assert_eq!(test_name(empty), None);
         assert_eq!(quoted_path("AT_FDCWD, \"rel\", O_RDONLY"), None);
         assert_eq!(quoted_path("AT_FDCWD</a/b>, \"../c\", O_RDONLY").as_deref(), Some("/a/c"));
         assert_eq!(quoted_path("3</a>, \"\", AT_EMPTY_PATH"), None);
@@ -374,7 +443,7 @@ mod tests {
 
     #[test]
     fn the_audit_finds_skippable_and_undeclared_reads() {
-        let tracked = sorted(&["README.md", "apps/rb/src/main.rs", "docs/a.md", "docs/benchmarks.md", "scripts/x.sh"]);
+        let tracked = sorted(&["README.md", "apps/rb/src/main.rs", "docs/a.md", "docs/benchmarks.md", "sql/x.sql"]);
         let declared = [Read { source: "e.rs".to_owned(), line: 1, input: Input::Path("docs/benchmarks.md".to_owned()) }];
         let trace = [
             traced("README.md", Access::Open),          // tracked, Rust, undeclared
@@ -382,17 +451,17 @@ mod tests {
             traced("docs/a.md", Access::Open),          // a change to it skips the reader
             traced("docs/benchmarks.md", Access::Open), // declared
             traced("docs/new.md", Access::Probe),       // not there yet, and skippable
-            traced("scripts", Access::Open),            // walked whole: its files count
+            traced("sql", Access::Open),                // walked whole: its files count
             traced("gen/out/index.html", Access::Open), // accepted
         ];
-        let got: Vec<String> = audit(&trace, &declared, &tracked, &["gen/out".to_owned()]).iter().map(render).collect();
+        let got: Vec<String> = audit(&checkout_rules(), &trace, &declared, &tracked, &["gen/out".to_owned()]).iter().map(render).collect();
         assert_eq!(
             got,
             [
                 "undeclared README.md: read by e2e::t",
                 "skippable docs/a.md: read by e2e::t",
                 "skippable docs/new.md: read by e2e::t",
-                "undeclared scripts: read by e2e::t",
+                "undeclared sql: read by e2e::t",
             ]
         );
     }
@@ -404,10 +473,10 @@ mod tests {
         let tracked = sorted(&["docs/a.md"]);
         let mut t = traced("docs", Access::Open);
         t.tests.insert("e2e::u".to_owned());
-        let found = audit(&[t], &[], &tracked, &[]);
+        let found = audit(&checkout_rules(), &[t], &[], &tracked, &[]);
         assert_eq!(found.iter().map(render).collect::<Vec<_>>(), ["skippable docs (a change to docs/a.md): read by e2e::t and 1 more"]);
         let tracked = sorted(&["docs/benchmarks.md"]);
-        let found = audit(&[traced("docs", Access::Open)], &[], &tracked, &[]);
+        let found = audit(&checkout_rules(), &[traced("docs", Access::Open)], &[], &tracked, &[]);
         assert_eq!(found[0].problem, Problem::Skippable(format!("docs/{}", crate::reads::NEW_FILE)));
     }
 

@@ -2,19 +2,20 @@
 """Rename this template to your project: crate prefix, binary, repository and owner.
 
     scripts/template/init.py --name acme [--bin acme] --repo you/acme-tools [--dry-run] [--strict]
-        [--no-cargo] [--license mit|apache|dual]
+        [--no-cargo] [--license fsl|mit|apache|dual]
     scripts/template/init.py --filter --name acme [--bin acme] --repo you/acme-tools < in > out
 
 --name is the crate prefix (rb-core -> acme-core, rb_core:: -> acme_core::, RB_* -> ACME_*).
---bin is the CLI binary and its package (rb -> acme; default: --name). --repo is owner/name on
-GitHub (kaeawc/rust-build, the image, the Homebrew tap, CODEOWNERS, the advisory link).
+--bin is the CLI binary, its package and its release archives (rb -> acme; default: --name). --repo is owner/name on
+GitHub (tinkworks/rust-build, the image, the Homebrew tap, CODEOWNERS, the advisory link).
 
 Rewrites every tracked text file and renames tracked paths (crates/rb-core -> crates/acme-core,
 apps/rb -> apps/acme), then lists anything that still names the template. Refuses a dirty tree, so
 `git diff` shows exactly what it did; --dry-run only reports; --strict fails (exit 1) if anything
 still names the template or a re-lock fails; --no-cargo skips the re-lock and rustfmt (no toolchain
-or network: a rename check only). --license picks the project's license: `dual` (MIT OR
-Apache-2.0, the template's), `mit` or `apache`; it sets every manifest's `license`, removes the
+or network: a rename check only). --license picks the project's license: `fsl`
+(FSL-1.1-ALv2, the template's: the same for every tinkworks repository), `dual` (MIT OR Apache-2.0),
+`mit` or `apache` (these three need their LICENSE-* files added first); it sets every manifest's `license`, removes the
 other license file and its links, and rewrites the README's License section and CONTRIBUTING's
 line (omitted: left as it is). Running it again is a no-op. It writes .template.toml (the
 template, the names, the tree it copied) for update.sh; --filter only renames stdin to stdout,
@@ -35,7 +36,13 @@ TEMPLATE_FILE = ".template.toml"
 # strip.py and its tests are not among them: they name the tree's paths and get renamed with it.
 OWN = (
     "scripts/template/init.py",
+    "scripts/template/init_test.py",
+    "scripts/template/check-brew.sh",
+    "scripts/template/check-rerun.sh",
+    "scripts/template/check-tool-release.sh",
+    "scripts/template/check-tool-tap.sh",
     "scripts/template/check.sh",
+    "scripts/template/fake-gh.sh",
     "scripts/template/update.sh",
     "docs/template.md",
     ".github/workflows/template.yml",
@@ -46,12 +53,19 @@ OWN = (
 )
 # Text that names the template's owner on purpose and stays: links to outside evidence, the
 # repo-rules tool, the ci-setup action and the waaagh App broker action (docs/template.md says when to delete its workflow).
-KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh|lock-rules|release-plan|repo-rules|ci-setup)\b|~/kaeawc/")
+KEEP = re.compile(r"(?:kaeawc|tinkworks)/(golang-build|simee|auto-mobile|waaagh|lock-rules|release-plan|repo-rules|ci-setup)\b|~/kaeawc/")
 
 
 # --license: the SPDX expression, the license files it keeps, and the README's License section.
 CONTRIB = "Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you"
 LICENSES = {
+    "fsl": (
+        "FSL-1.1-ALv2",
+        ("LICENSE-FSL.md",),
+        "Licensed under the [Functional Source License, Version 1.1, ALv2 Future License](LICENSE-FSL.md) "
+        "(FSL-1.1-ALv2): the source is available, you may use it for anything except a competing service, "
+        f"and each version becomes Apache-2.0 two years after its release. {CONTRIB} is licensed the same way.",
+    ),
     "dual": (
         "MIT OR Apache-2.0",
         ("LICENSE-MIT", "LICENSE-APACHE"),
@@ -72,7 +86,7 @@ LICENSES = {
         "Apache-2.0 license, shall be licensed as above, without any additional terms or conditions.",
     ),
 }
-LICENSE_FILES = ("LICENSE-MIT", "LICENSE-APACHE")
+LICENSE_FILES = ("LICENSE-FSL.md", "LICENSE-MIT", "LICENSE-APACHE")
 MANIFEST_LICENSE = re.compile(r'(?m)^license = "[^"]*"$')
 README_LICENSE = re.compile(r"(?ms)^## License\n\n.*?(?=^## |\Z)")
 CONTRIBUTING_LICENSE = re.compile(
@@ -102,17 +116,28 @@ def move(moves):
     git("update-index", "-z", "--index-info", stdin="".join(f"{e}\0" for e in index))
 
 
+# How an archive's name spells its version, when it isn't a number: <ver>, <label>, ${label}, ${VERSION},
+# { version }, ${{ needs.verify.outputs.version }}.
+ARCHIVE_VERSION = r"(?:<|\$?\{{1,2} ?)(?:needs\.verify\.outputs\.)?(?:label|LABEL|ver|version|VERSION)\b"
+
+
 def rules(name, bin_, owner, repo):
     upper = name.upper()
     # (pattern, replacement) in order; each pattern matches only the template's own names.
     return [
         (re.compile(rf"\b{OLD_OWNER}/{OLD_REPO}\b"), f"{owner}/{repo}"),
-        (re.compile(rf"\b{OLD_OWNER}/homebrew-tap\b"), f"{owner}/homebrew-tap"),
-        (re.compile(rf"\b{OLD_OWNER}/tap/"), f"{owner}/tap/"),
+        # The template moved to tinkworks; links to its new home are renamed the same way.
+        (re.compile(rf"\btinkworks/{OLD_REPO}\b"), f"{owner}/{repo}"),
+        # The tap: tinkworks' now, the old owner's until 2026-12-23 (and in the template's older diffs).
+        (re.compile(rf"\b(?:{OLD_OWNER}|tinkworks)/homebrew-tap\b"), f"{owner}/homebrew-tap"),
+        (re.compile(rf"\b(?:{OLD_OWNER}|tinkworks)/tap/"), f"{owner}/tap/"),
         (re.compile(rf"@{OLD_OWNER}\b"), f"@{owner}"),
         (re.compile(rf"\bcom\.{OLD_OWNER}\."), f"com.{owner.lower()}."),
         # Other kaeawc/<repo> links point at outside evidence and stay.
         (re.compile(rf"(?<![\w-]){OLD_REPO}(?![\w])"), repo),
+        # rb-1.2.3-<target>, rb-${label}-…: the CLI's release archives have the binary's name, as
+        # `release-plan brew --binary` looks for them. Before the crate prefix, which would take them.
+        (re.compile(rf"(?<![\w.-]){OLD_BIN}-(?=v?\d|{ARCHIVE_VERSION})"), f"{bin_}-"),
         # rb-core, rb_core, rb-test-, rb_job: the crate and identifier prefix. (Safe in lockfile
         # hashes too: base64 has no "-" or "_".)
         (re.compile(rf"(?<![\w.-]){OLD_PREFIX}([-_])(?=[\w\"'{{<$%*])"), rf"{name}\1"),
@@ -126,8 +151,9 @@ def rules(name, bin_, owner, repo):
 
 
 # The bare binary name: `rb serve`, apps/rb, name = "rb", rb::e2e. Not `.rb` (Ruby files) and not
-# Python's open(path, "rb").
-BARE = re.compile(rf"(?<![\w.$-])(?<!,\")(?<!, \")(?<!,')(?<!, '){OLD_BIN}(?![\w-])")
+# Python's open(path, "rb"). A shell variable of that name is renamed at its uses ($rb, "${rb}")
+# as at its assignment (rb=), or the script is left reading a variable nothing sets.
+BARE = re.compile(rf"(?<![\w.-])(?<!,\")(?<!, \")(?<!,')(?<!, '){OLD_BIN}(?![\w-])")
 
 
 def rewrite(text, path, table, bin_):
@@ -177,7 +203,7 @@ def check_license(choice):
     """Exits, before anything is written, if the files `choice` keeps aren't in the tree."""
     missing = [f for f in LICENSES[choice][1] if not os.path.isfile(f)]
     if missing:
-        sys.exit(f"init: --license {choice} needs {', '.join(missing)}; take it from the template")
+        sys.exit(f"init: --license {choice} needs {', '.join(missing)}; add it first (the template ships LICENSE-FSL.md only)")
 
 
 def apply_license(choice, dry_run):
@@ -235,7 +261,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 1 if anything still names the template")
     ap.add_argument("--no-cargo", action="store_true", help="skip the Cargo.lock re-lock and rustfmt")
-    ap.add_argument("--license", choices=sorted(LICENSES), help="mit, apache or dual (MIT OR Apache-2.0); omitted: unchanged")
+    ap.add_argument("--license", choices=sorted(LICENSES), help="fsl (FSL-1.1-ALv2), mit, apache or dual (MIT OR Apache-2.0); omitted: unchanged (the template is fsl)")
     ap.add_argument("--filter", action="store_true", help="rename stdin to stdout (update.sh --patch) and exit")
     a = ap.parse_args()
     bin_ = a.bin or a.name
@@ -330,7 +356,7 @@ def main():
                     print(f"init: re-lock failed: run `{' '.join(cmd)}`", file=sys.stderr)
                     failed = True
         # Renames change line lengths: restore rustfmt's layout. rustfmt directly for desktop/ and
-        # fuzz/ (their own workspaces), as CI's fmt job does, so nothing is fetched.
+        # fuzz/ (their own workspaces), as CI's static job does, so nothing is fetched.
         subprocess.run(["cargo", "fmt", "--all"], check=False)
         extra = [f for f in git("ls-files", "desktop/src", "fuzz/fuzz_targets").split() if f.endswith(".rs")]
         if extra:

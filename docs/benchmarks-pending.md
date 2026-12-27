@@ -48,3 +48,11 @@ a row, delete its bullet.
 - **The workspace-crate cache on GitHub's runners.** L15 measures it locally. The `test` and
   `lint` jobs' compile with and without it on PRs, and its entry's restore time and size, need a
   few main pushes that save an entry first. L16 says how rarely a PR lands in L15's good case.
+- **The attestation in `cross` (#167).** A pull request's `ci.yml` uses 5 runners instead of 6. Replayed
+  on 56 green PR runs (2026-12-13 to 2026-12-15) by adding the old `attest` job's step times to
+  `cross`: `ci` would start 0 s later at the median and at most 2 s later. No run after the change
+  measured yet, nor the queue time it saves on busy runners, nor a run that verifies (none did).
+- **`static` with the crates from a cache and shellcheck on every core (#219).** On 2026-12-13 the first
+  version, which also cached the git checkouts, took the job from 17 s to 15 s. The job has grown since:
+  on one run of 2026-12-26 its script tests alone took 28 s and `cargo deny` 10 s beside them, so the
+  cache may no longer move it. Measure once main has saved the entry.

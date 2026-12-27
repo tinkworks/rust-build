@@ -6,8 +6,14 @@ mod tlsargs;
 
 use clap::{Parser, Subcommand};
 
+/// The version, and the commit in an optimized build (`build.rs`).
+const VERSION: &str = match option_env!("RB_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
-#[command(name = "rb", version, about = "rust-build: server, client, load generator, TLS tunnel")]
+#[command(name = "rb", version = VERSION, about = "rust-build: server, client, load generator, TLS tunnel")]
 struct Cli {
     /// Log filter, e.g. `info`, `rb_server=debug` (also `RUST_LOG`).
     #[arg(long, global = true, env = "RUST_LOG", default_value = "info")]

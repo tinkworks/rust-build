@@ -6,14 +6,24 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
 - **Pull requests** get fast feedback. A PR's newer push cancels its older run. Each Rust job
   decides as its first step whether the PR touched anything Rust can see
-  (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
-  success, so required checks stay green. The decision is a step, not a separate `changes` job: a
+  (`scripts/ci/verdict.sh plan`, from the rules in `ci-verdict.toml`, which `scripts/prepush.sh`
+  reads too); a docs- or web-only PR skips the steps, and the job still reports
+  success, so required checks stay green. So does a PR of only workflows and scripts that no Rust
+  job runs and no test reads; `static` still lints those and runs the scripts' tests. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `static`, loom in `cross`) on their own files
-  ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
-  Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
+  ([verification.md](verification.md#placement)), and `test` runs the e2e release-script tests
+  (`changelog_*`, `publish_*`, `release_*`, `set_version_*`) only when their
+  inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
+  `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/ci-setup.sh`, `ci/tools.txt`) (benchmarks L18).
+  The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
+  The filter is one line, `scripts/ci/release-filter.sh`, and `scripts/prepush.sh` applies it to
+  its own test run on the same rule (not with `--all`); a bare `cargo t` runs them all.
+  A test takes one of those names only if it runs a release script (an e2e test checks it).
+  `crates/rb-classify` still holds `ci/paths.txt` for its input sets and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
-  (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
+  (`rb-classify audit`), and so does a script that `lint`, `cross` or `test` runs
+  (`rust_jobs_scripts_are_rust`). Reads it can't see in the source, through a variable, are declared in
   `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and fails on
   each path a test read that the scan and the declarations miss (`rb-classify trace`).
 - **Left to main**: a pull request gets `static`, `lint`, `cross` and `test`
@@ -29,37 +39,121 @@ How CI is laid out, what a red main means and how to forward-fix it.
   A change aimed at one of these can ask for it before merging:
   `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
   every harness (at a commit from before 2026-12-13 it runs none).
-- **Bazel**: BuildBuddy can run tests and clippy as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
-- **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets an
-  `attest` job that verifies the signature. For now it only reports; no job is skipped on its account
-  ([attest.md](attest.md)).
+- **Bazel**: the `bazel` workflow runs tests and clippy on grotz as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
+- **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets the
+  signature verified by the first steps of `cross`. For now they only report; they never turn `cross`
+  red, and no job is skipped on their account ([attest.md](attest.md)).
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
   run, CI never falls behind, and no run is wasted on a commit that's already been superseded.
+  The price is evidence per commit: a commit whose run was replaced never gets a verdict of its own
+  ([The hourly sample](#the-hourly-sample)).
 - **`static`** is every check that builds nothing: formatting, `unsafe`, the written rules, workflows,
   shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
   time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
   of them finish even when one fails. They share a job because every job waits for a runner: a pull
-  request uses five (`static`, `lint`, `cross`, `test`, `ci`). The processor is what they wait for, so a
-  new check costs every pull request its CPU time divided by four.
-- **`cross`** lints the macOS and Windows code and runs the loom tests. `lint` and `test` decide when a
-  pull request is done, so what needs neither's build runs beside them
-  ([C28](benchmarks.md#ci-wall-time)).
+  request uses five (`static`, `lint`, `cross`, `test`, `ci`).
+- **`cross`** lints the macOS and Windows code, runs the loom tests and verifies a pull request's
+  attestation. `lint` and `test` decide when a pull request is done, so what needs neither's build
+  runs beside them ([C28](benchmarks.md#ci-wall-time)). The attestation had a job of its own until #167,
+  which cost a pull request a sixth runner.
+- **`scope`** gets a runner only on the release's bump pull request (branch `release-bump`). When that changes
+  nothing but versions and the changelog (`scripts/release/scope.sh`, run from `main`), the other jobs are skipped,
+  so a red `main` can't hold the release lock. On every other run it is skipped, without a runner.
 - **`semver`** gets a runner only once a crate has a release. `static` looks that up, so from then on
   `semver` starts when `static` is done.
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
-  pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
+  pull requests); green if every job passed or was skipped. A job with no result or an unknown one, or
+  no job at all, is "can't tell" (exit 2), so not green either. A dispatch's verdict is `dispatch / ci`,
+  never `ci` ([Dispatch has its own workflow](#dispatch-has-its-own-workflow)). On main it also writes the coalesced
   range to the run summary: which merges this run covers, what the previous verdict was, and, when
   main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
   whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)). Everyone waits for this job
-  after all the others, so on a green pull request it has no checkout and runs no script
-  ([C34](benchmarks.md#ci-wall-time)): `GREEN_PR` in `ci.yml` is the rule of `scripts/ci/result.sh` as an
-  expression, and any other answer than `true` runs the script.
+  after all the others, so on a green pull request it has no checkout and doesn't run `result.sh`
+  ([C36](benchmarks.md#ci-wall-time)): its step `green` asks the same rule of the results, and
+  `result.test.sh` compares the two. `result.sh` judges whatever that step doesn't call green, and every
+  pull request that changes `.github` or `scripts/ci`, so a change that breaks the job shows there.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
+
+### The hourly sample
+
+GitHub keeps one running and one pending run per concurrency group. A third push cancels the pending
+run, even with `cancel-in-progress: false`. So on a busy main one push run finishes per CI duration, and
+every other commit's run is cancelled while pending.
+
+`ci.yml` therefore also runs on a schedule, every hour at main's tip. Each of those runs has a
+concurrency group of its own, so no push can cancel it. While the samples pass, main never goes longer
+than about one sample interval plus one CI duration without a commit whose own run passed.
+
+- **What it runs**: every job a push to main runs, but Kani. It saves no caches.
+- **When it's red**, [explain-red](#why-main-is-red-the-explain-red-issue) explains it like any scheduled
+  run. While main stays red, that is once an hour.
+- **Limits**: GitHub can start a scheduled run late, or drop one when it is busy. It runs only on the
+  default branch, and turns the schedule off in a public repository after 60 days without activity.
+- **Cost**: it also runs when nothing merged since the last one. Where runner minutes are billed, or main
+  is quiet, make the `cron` in `ci.yml` rarer or remove `schedule:`; the bound grows with the interval.
+- **A release counts it** where the push's own CI run was cancelled or is missing
+  (`scripts/release/evidence.py`). It never undoes the push's red run. The commit still needs its own green
+  `hosts` run, which isn't sampled. The tools' release (`release-plan gather pick`) reads only push runs.
+
+### Time to green
+
+`scripts/ci/pr-wall-time.py` reports how long pull requests take to turn green, from the jobs API:
+the wall time from the first job's creation to the `ci` job finishing, the job that finished last
+(the one worth shortening, often not the longest), and each job's queue wait and run time. It
+needs `gh` signed in and uses only the standard library.
+
+```bash
+python3 -I scripts/ci/pr-wall-time.py                 # the last 20 successful pull request runs
+python3 -I scripts/ci/pr-wall-time.py 226 231         # the runs of those pull requests
+python3 -I scripts/ci/pr-wall-time.py --since 2026-12-10 --json
+```
+
+"Since run" counts from the run's own creation, so a run held behind a canceled one shows the wait
+the first column hides. Run it before and after a change to compare medians; its test
+(`scripts/ci/pr-wall-time.test.sh`) uses saved answers and never calls GitHub.
+
+### Merge queue
+
+The queue waits for every required check of an entry, and `merge_group` takes no `paths:` filter.
+So a workflow that is path-filtered on pull requests either runs on every entry or never posts its
+check there, and the entry waits until it times out. A skipped check is no way out either: GitHub
+counts it as passing (#250). The recipe (#249):
+
+- **A required check runs unconditionally**, on `pull_request` and `merge_group`, with no `paths:`,
+  `paths-ignore:` or narrowed `types:`. Its workflow decides what to do in a first step instead:
+  `ci.yml`'s jobs run `scripts/ci/verdict.sh plan`, skip their steps when nothing they check changed, and
+  report success. The job that posts the check runs whatever its needs did: `if: always()`, and
+  `ci-verdict gate` (or the result step) turns a failed or cancelled need red.
+- **A workflow only some changes need** (Fuzz, Audit, Miri, devup) stays path-filtered on pull
+  requests and is never required. It doesn't run on `merge_group`; main runs it after the merge, or
+  its schedule does, and a red one is fixed forward ([explain-red](#why-main-is-red-the-explain-red-issue)).
+- **To require such a workflow**, drop its filter and move the decision into a first step, as above.
+  If it must stay filtered, give it a summary job that always runs (`if: always()`, no filter on the
+  workflow) and require that one.
+
+`scripts/ci/required.sh` checks it: for each workflow that posts a required check (`REQUIRED`,
+default `ci`), the triggers and the job's `if:`. It fails on a filter, a missing trigger, or an
+`if:` that could skip the job; its test (`required.test.sh`, in `static`) runs it on the real
+workflows and on one of each mistake. The ruleset itself (which checks are required, whether the
+queue is on) is a repository setting: change `REQUIRED` with it.
+
+### An edit to `ci.yml`
+
+A change to `ci.yml` used to be an input of every job, so every pull request that touched one job's
+block ran them all, and many agents editing different jobs of one file met there anyway. Now an
+edit inside one job's block (`jobs.<id>`, with the comment lines just above its key) is an input of
+that job and of the jobs that `needs:` it, and not of the rest: `ci-verdict plan` compares the
+file's blocks at the merge commit and its base. `test` takes every edit, since the tests read the
+file (`workflow_readers` in `ci-verdict.toml`). Anything it can't place makes the edit an input of
+every job: a change outside the jobs (`on:`, `env:`, `concurrency:`), a YAML anchor or alias
+anywhere, a job key it doesn't read. So does any run that isn't a pull request's job of `ci.yml`
+(another workflow, `scripts/prepush.sh`). To keep conflicts on the file rare: one block per job, no
+anchors, and a new step or comment inside the job it belongs to.
 
 ## Main is red: forward-fix
 
@@ -72,21 +166,108 @@ How CI is laid out, what a red main means and how to forward-fix it.
    ```
 
    `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `reads`,
-   `template` or `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
+   `template` or `strip` alone, at any branch, tag or commit, without a push; the scheduled `properties`,
+   `stress` and `i686` run whole there (`all`). It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
-   on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
+   on each workflow's "Run workflow" button for `workflow_dispatch` (CI's is on **CI dispatch**,
+   [below](#dispatch-has-its-own-workflow)). Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
    A dispatch runs main's workflow file on the ref's tree, so at a commit older than a script or
    action that file uses (`.github/actions/toolchain`, say), the job fails at that step. For
    those commits, push a branch at the commit and run the workflow on that branch with
    `workflow_dispatch` (the "Run workflow" button, that branch selected): its run uses the branch's
-   own workflow file. That takes Actions write, which a cloud agent session doesn't have.
+   own workflow files (for CI, the branch needs `ci-dispatch.yml`: add it on top of an older commit).
+   That takes Actions write, which a cloud agent session doesn't have.
 3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
+### Dispatch has its own workflow
+
+CI's dispatches go to `ci-dispatch.yml` (**CI dispatch**), which calls `ci.yml` as a reusable
+workflow; `ci.yml` itself takes no dispatch. A called workflow's checks are named after the
+calling job, `dispatch / test` and `dispatch / ci`, so a dispatched run can never post the
+required `ci` check. If it could, a subset run on a pull request's branch (or `ref=` an older green
+commit) would put a `ci` that is green when the jobs it was asked for pass over the red one on the
+branch's head, and the pull request could merge without `test` ever passing on its code. A skipped
+`ci` would not help: GitHub counts a skipped required check as passing (#250).
+
+Inside the called workflow `github.event_name` is still the dispatch's event, so each job's `if:`
+and `scripts/ci/verdict.sh plan` behave as before, and the verdict (`dispatch / ci`) covers only
+the jobs asked for and names them and the ref in its summary. `ci-dispatch.yml` grants every
+permission a job of `ci.yml` asks for, even of jobs a dispatch skips: GitHub checks them before the
+run starts. `scripts/ci/dispatch.test.sh` pins all of it, offline: no workflow that takes a
+dispatch has a check named exactly `ci`, and a dispatch of `test` alone runs only `test` and ends
+green. The other
+workflows that take a dispatch keep it in their own file: none has a `ci` job, and `ci` is the only
+required check. A workflow that gets a required check moves its dispatch out the same way.
+
+### Why main is red: the explain-red issue
+
+Steps 1 and 2 usually run by themselves. When CI, Web, Hosts, Template or Strip fails on a push to
+main, or a scheduled workflow (Audit, Desktop, i686, Miri, Properties, stress) fails its scheduled
+run, the `explain-red` workflow runs `ci-verdict explain` on the red run and keeps one open
+issue, labeled `main-red-explained`, with what it found:
+
+- **The last green commit, again.** It runs the failed check (only the failed tests, for a `test`
+  job) on the last commit where the same workflow passed. If it fails there too (for tests: the
+  same tests fail), something outside the repository changed (a new advisory, a tool, the runner),
+  and it stops there. If it can't run there (exit 126 or 127, a crate cargo doesn't find, a build
+  that fails before any test runs: the check came in since), it counts as passing.
+- **The red commit, again.** If the check passes there, the failure doesn't reproduce: a flaky test,
+  not a merge.
+- **The first failing merge.** Otherwise it bisects the merges between, in one work tree with one
+  build folder.
+- **Why the pull request was green.** Its checks never ran that workflow (`Hosts` runs only on
+  main), or skipped that job, or passed on an older main. In that last case it lists the merges the
+  run never saw, and names the one that last changed the line the failure points at.
+
+It reruns only the jobs it can run as CI does: the `replay` table in `ci-verdict.toml` lists them
+(`static` and `test` of CI), with the job-level environment it copies from the workflow file at the
+red commit (`test`'s `PBT_SEED`, `PBT_FAILURE_DIR`). Any other job, such as `integration` (Postgres
+and Valkey services, features), a job for another host (the Windows and macOS jobs of `Hosts`), or a
+listed job whose workflow now sets something the config doesn't know, is marked "Inferred, not
+rerun": `ci-verdict` names the only merge in the range, or the one that added the failed test, and
+says it inferred that. So it never calls a failure it couldn't rerun flaky. A check it has no command
+for is reported the same way.
+
+Only a run of a push to this repository's main, or a scheduled run, is explained, at a commit on
+main: `ci-verdict explain` refuses any other run (a pull request's, a fork's), since it runs the
+commit's code.
+A scheduled run has no push to blame (#249): "the last green commit" is that of the workflow's last
+green scheduled run, so the range is every merge since the last green night. When nothing merged
+since, it says so: something outside the repository changed, or the failure is flaky. The issue is
+the same one, and its report names the workflow and the scheduled run; the red list counts a
+workflow's newest push or scheduled run. `interaction-limits` isn't watched: its red run is a
+reminder to renew a setting. The job that
+runs it reads only, and the checks run without the token. A second job,
+`ci-verdict explain-issue`, posts the report as the issue's body, and as a comment when its
+verdict is new (in a comment by the bot; a marker anyone else pastes doesn't count), and posts
+nothing when a newer run of that workflow has finished on main since. If explain-red itself fails, the issue says so, with a link to its run. Which
+workflows are red is read from their latest runs on main each time, not from the issue, so jobs of
+different workflows need no lock; the issue closes once none is red. "Run workflow" on
+`explain-red` (on main) explains one run by its id. Locally, in a clone with main's history:
+
+```bash
+GH_TOKEN=... ci-verdict explain <run-id> --repo owner/name
+```
+
+#### The newest green commit
+
+When `explain-red` names the merge that broke CI, its `newest-green` job (`scripts/ci/newest-green.sh`)
+dispatches all of CI at the commit before that merge, so the newest commit known to pass is as close to
+the break as it can be. The run is in **CI dispatch**, titled `CI all at <sha>`: the title and the
+summary name the commit, since the run's own head is main's. It dispatches nothing when CI already passed at
+that commit, or was dispatched there before. explain-red doesn't follow a dispatched run, so if that run is
+red, read its summary. Either something else was broken there too, or main's workflow, which a dispatch
+runs, calls a script that the older commit doesn't have yet. Only CI does this, not the other workflows.
+
+The checks `lint`, `cross` and `test` run in `ci-verdict`'s own test suite; this repository tests the
+workflow wiring with `scripts/lint.sh` and `ci-verdict workflows --outside ci.yml:cache-prune`.
+
 Job ids: `ci`: `static`, `lint`, `cross`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
-`template`: `template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
+`template`: `template`. `strip`: `strip`. `properties`, `stress`, `i686`: `all` only. Several at once:
+`static,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
@@ -98,7 +279,7 @@ every repository path a test opened, stat'ed or ran that a change could skip (`s
 reader passes on a pull request and main breaks later) or that nothing declares (`undeclared`:
 safe under today's rules, but missing from the job's input set). Fix a finding by reading the
 path through `repo_file`, or by declaring it in `ci/runtime-reads.txt`; a skippable one also needs
-the path to run the Rust jobs (`rules.rs` and `changes.sh`). A finding fails the run, which,
+the path to run the Rust jobs (`rust` in `ci/paths.txt` and `ci-verdict.toml`). A finding fails the run, which,
 like `Hosts`, is fixed forward. Locally:
 
 ```bash
@@ -123,12 +304,20 @@ and the setup and build before them about 30 s, so one job builds once and runs 
 after one failed ([C26](benchmarks.md#ci-wall-time)). Each extra job would also have to get a runner of its own: when the account's
 runners are all busy, a run waits for its unluckiest job.
 
-It starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
+It starts Postgres and Valkey from a step, `scripts/ci/ci-setup.sh services start`, rather than
 as job `services:`. Job services start before the first step, even when no Rust changed. The step
 pulls and starts them in the background while the job compiles: one Postgres per major side by
-side, major 17 on port 5417. `services.sh wait` then blocks until all are healthy. It fails at once
+side, major 17 on port 5417. `ci-setup services wait` then blocks until all are healthy. It fails at once
 on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
 health check asks over TCP, which the image's first-start setup server doesn't listen on.
+
+A contributor without Docker does not have to wait for this job to find a Postgres-only failure:
+with `--features postgres` and no `RB_TEST_DATABASE_URL`, the `*_on_test_backend` tests run against
+an embedded pgmem server, so `cargo nextest run -p rb --features postgres --test e2e` exercises the
+real SQL locally, in tens of milliseconds ([L19](benchmarks.md#ci-work-locally)) rather than the
+seconds a Postgres container takes to become healthy ([C12](benchmarks.md#ci-wall-time)). pgmem is
+a model, not Postgres: a failure it can't reproduce is still the `integration` job's to find, and a
+check pgmem can't pass is skipped only there, citing its pgmem issue.
 
 ## My PR is red: is it me?
 
@@ -163,7 +352,7 @@ gets the comment.
 ## Getting a job ready
 
 A pull request's `static`, `lint`, `cross` and `test` start with one step, the
-[ci-setup](https://github.com/kaeawc/ci-setup) action. It fetches the code, restores the pinned toolchain
+[ci-setup](https://github.com/tinkworks/ci-setup) action. It fetches the code, restores the pinned toolchain
 and restores the dependencies at the same time, where `actions/checkout`, the toolchain's cache and
 `Swatinem/rust-cache` took turns ([C31](benchmarks.md#ci-wall-time)).
 
@@ -190,6 +379,7 @@ entry that every later run restores.
 `Swatinem/rust-cache` does it in the jobs that use it, each with its own `shared-key`. The entries below are
 restored by ci-setup or `actions/cache/restore` and saved by an explicit `actions/cache/save`:
 
+- **What Bazel fetches** ([bazel.md](bazel.md)): about 700 MB, keyed on the files that name it; `bazel.yml` saves it. <!-- strip:bazel -->
 - **The pinned toolchain**: the `rust-toolchain.toml` channel's directory under `~/.rustup/toolchains`,
   keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so the
   Linux jobs share one entry (`cross` has its own, with two more targets); only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
@@ -202,10 +392,10 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   `Cargo.lock`, and every `Cargo.toml` and `.cargo/config.toml`. When one of them changes, but not the toolchain, a
   run starts from the nearest entry (a `partial`), and main's next run saves a new one. Runs after a changed profile
   then rebuild nothing ([C33](benchmarks.md#ci-wall-time)).
-  `.github/actions/save-setup` saves it, and first runs `scripts/ci/workspace-cache.sh trim`, which leaves only the
+  `.github/actions/save-setup` saves it, and first runs `scripts/ci/ci-setup.sh workspace-cache trim`, which leaves only the
   dependencies' artifacts in `target/`.
   **An entry saved after a `partial` keeps the crates built before the change**, so it grows until the toolchain
-  changes ([ci-setup#17](https://github.com/kaeawc/ci-setup/issues/17)). To start over, delete the entries, and
+  changes ([ci-setup#17](https://github.com/tinkworks/ci-setup/issues/17)). To start over, delete the entries, and
   main's next run saves new ones:
 
   ```bash
@@ -214,13 +404,15 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
 
   **A refused entry**, one that would write outside its paths, is replaced by one whose key ends in `-again`.
 - **The crates' sources for `static`**: `cargo deny` and `cargo shear` read every crate's manifest and
-  license, and downloading them took 4 s on an idle runner ([a run](https://github.com/kaeawc/rust-build/actions/runs/49108781729)). Its entry has cargo's registry and git checkouts, unpacked, and no
-  `target/`. The registry's index stays out: `cargo deny` reads from it which versions are yanked, and never
-  refreshes one it finds, so each run downloads it. It is keyed and saved like the
-  dependencies above, and also grows after a `partial`, with the sources of crates no longer used.
+  license. The entry has the crates' archives and sources, and no `target/`. Two things stay out, so each run
+  downloads them: the registry's index, because `cargo deny` reads from it which versions are yanked and never
+  refreshes one it finds; and git dependencies, because a cached one would hide that it is gone
+  upstream. It is keyed and saved like the dependencies above, and also grows after a `partial`, with the
+  sources of crates no longer used.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
-  rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
-  from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
+  rebuilt all of them (benchmarks C6). `scripts/ci/ci-setup.sh workspace-cache pack` takes the members' unit
+  directories (`build/<package>/<hash>/` since cargo 1.100, #273) from every profile directory
+  under `target/` (pax tar, which keeps sub-second mtimes), with the
   checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,
   so a PR gets main's latest. `unpack` extracts it after the dependencies and dates every
   tracked file whose blob matches the entry's commit to 2000-01-01. Files that differ, edits on
@@ -230,7 +422,7 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   `.cargo/` or toolchain file skips the entry (a full workspace build, as before). The gain
   depends on the PR: an edit in `apps/rb` rebuilds one crate, one in `rb-core` all of them
   (benchmarks L15). One entry per main push and job. After such a push, `ci.yml`'s
-  `cache-prune` job deletes the entries they supersede (`scripts/ci/cache-prune.sh`, which groups
+  `cache-prune` job deletes the entries they supersede (`scripts/ci/ci-setup.sh prune --caches --delete --no-budget`, which groups
   keys without the SHA as the daily `Audit` sweep does and keeps the newest), so they don't wait a
   day and push the dependency entries out.
 <!-- strip:web begin -->
@@ -245,16 +437,16 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
 Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used
 entries, CI's own included). The daily `Audit` workflow's `cache` job deletes superseded entries,
 older copies of a key whose lockfile hash moved on, then fails above the budget with a table of
-groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
+groups by size (`scripts/ci/ci-setup.sh prune --caches`). Over budget: drop or narrow the biggest group's
 `shared-key` sharing, or save it from fewer jobs.
 
 ## A broken target dir
 
 An odd build failure is often a broken cache, not broken code, and `cargo clean` pays a full cold
 rebuild to fix it. Most broken caches have a known signature and a narrow fix.
-`scripts/ci/recover.sh <command>` runs a cargo step, matches a failure's stderr against the table,
+`scripts/ci/ci-setup.sh recover -- <command>` runs a cargo step, matches a failure's stderr against the table,
 applies that row's fix once, says what it did, and retries once. CI wraps the clippy, doc and test
-steps in it. Locally: `scripts/ci/recover.sh cargo clippy --all-targets`; `--classify <stderr`
+steps in it. Locally: `scripts/ci/ci-setup.sh recover -- cargo clippy --all-targets`; `--classify <stderr`
 only names the signature.
 
 | Signature | Fix | Retry |
@@ -263,7 +455,7 @@ only names the signature.
 | an ICE or panic mentioning `rustc_incremental` or the dep graph; "failed to write bytecode" | delete every profile's `incremental/` | once |
 | `E0463` can't find crate for `core`/`std` | none: `rustup target add <triple>` is missing | never |
 | rustdoc "invalid template", a `trait.impl` file, or a failure to modify `doc/` (simee #1507: a truncated `trait.impl` JS file) | delete `target/doc` and `target/*/doc` | once |
-| "No space left on device" | prune every `incremental/`, and each `target/<triple>/` this job didn't build (needs `target-cap.sh stamp` at setup); report free space | only if that freed space |
+| "No space left on device" | prune every `incremental/`, and each `target/<triple>/` this job didn't build (needs `ci-setup prune --stamp` at setup); report free space | only if that freed space |
 | "Blocking waiting for file lock" | none: report who holds the lock, never delete it | never |
 
 Anything else, an ordinary compile error or a failing test, fails as it would have: retrying it
@@ -279,18 +471,25 @@ retry, and so does a full disk, with nothing to prune. They apply to local and
 A runner that keeps one target dir between jobs (a self-hosted machine, `CARGO_INCREMENTAL=1`)
 needs a size cap, and a cap that empties the whole dir costs the next job a cold rebuild. On
 simee's runners most of such a dir was `incremental/` state for crates the last job never
-compiled (simee#3232). `scripts/ci/target-cap.sh` caps it narrowly:
+compiled (simee#3232). `scripts/ci/ci-setup.sh prune --cap` caps it narrowly:
 
-- `target-cap.sh stamp` at job setup marks when the job started.
-- `target-cap.sh enforce 60G` at job end does nothing under the cap. Over it, it removes each
-  crate's `incremental/` dir the job didn't touch, then, if still over, each `target/<triple>/`
-  the job didn't build. Only if still over does it empty the dir.
+- `ci-setup prune --stamp` at job setup marks when the job started.
+- `ci-setup prune --cap 60G` at job end does nothing under the cap. Over it, it goes in this
+  order, measuring after each step and stopping once under the cap: remove each crate's
+  `incremental/` dir the job didn't touch; remove all of `incremental/`, this job's too; remove
+  each `target/<triple>/` the job didn't build. Only if still over does it empty the dir. On
+  simee's Mac runners (232 jobs, cap 60 GB, one target each), of 42 jobs over the cap, dropping
+  the untouched dirs was enough for 20, dropping all of `incremental/` for 20 more, and 2 emptied
+  the dir (#176).
 
-Without a stamp it can't tell what the job touched, so over the cap it empties the dir. It removes
+Without a stamp it can't tell what the job touched or built, so it skips the first and last of
+those steps: over the cap it removes all of `incremental/`, then empties the dir if that wasn't
+enough. The prune removes
 nothing through a symlink, outside the target dir, or from a dir without cargo's `CACHEDIR.TAG`.
 "Touched" is a modification time after the stamp, so a file system with coarse times may count a
-crate compiled in the stamp's first second as untouched. This repository's CI runs on hosted
-runners with a fresh target dir, so nothing here calls it yet.
+crate compiled in the stamp's first second as untouched. `ci-setup prune --cap` (with `--stale-triples`
+to list the triples) and `ci-setup recover` replace the old shell scripts.
+This repository's CI runs on hosted runners with a fresh target dir, so nothing here calls it yet.
 
 ## Security advisories
 
@@ -302,12 +501,24 @@ one, so an advisory published that day doesn't block it.
 
 ## Tool versions
 
-Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns it into
+Every tool CI installs is pinned in `ci/tools.txt`; `ci-setup tools` (through `scripts/ci/ci-setup.sh`) turns it into
 `taiki-e/install-action` and `cargo binstall` arguments, so CI, `make tools` and
 `scripts/lint.sh` run the same versions. A tool missing from the file fails the step instead of
 installing the latest. Bump by editing the line.
 
-System packages go through `scripts/ci/apt-install.sh <package>...`, never a bare
+`scripts/ci/ci-setup.sh` runs the pinned ci-setup binary (the one the action puts on `PATH` when it is
+at the pinned version, else downloaded and checked by `scripts/ci/pinned-binary.sh`). Two things
+stay as scripts because ci-setup has no command for them (tinkworks/ci-setup#86):
+
+- fetching ci-setup itself outside the action, which `pinned-binary.sh` does (it also serves the
+  callers of `one-unit`, `release-plan` and `ci-verdict`);
+- `lock-rules.sh` and `repo-rules.sh`: the commit to compare with (`HEAD^1`, or `HEAD` on a
+  repository's first commit) and the run's annotation when the binary can't be fetched.
+
+ci-setup has no Windows build, so a Windows job gets its tool list from a Linux job's output
+(`route` in `hosts.yml`, `verify` in `release.yml`).
+
+System packages go through `scripts/ci/ci-setup.sh apt <package>...`, never a bare
 `apt-get install`: no recommends, no fsync per file, no man-db index rebuild, and a timing line
 in the log. On simee the same flags took apt steps from 40–48 s to 7–14 s per job (kaeawc/simee#2647,
 a shared CI runner). A large tool with a deep dependency tree is better as a pinned static download
@@ -317,9 +528,11 @@ with a SHA-256 check, its version in `ci/tools.txt`.
 
 `scripts/lint.sh` (`make lint-scripts`, CI job `static`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
-above (offline: the online audits can't read private action repositories), relative links in every
-tracked `*.md` (`scripts/ci/links.py`: the file exists and the `#anchor` is a heading there; no
-fetching, so a flaky site can't fail a PR), and the scripts' own `*.test.sh`. Locally a missing
+above (offline: the online audits can't read private action repositories), and the scripts' own
+`*.test.sh`. Relative links in every tracked `*.md` that isn't a symlink (the file exists and the `#anchor` is a heading
+there; no fetching, so a flaky site can't fail a PR) are the rule `links` of `repo-rules.toml`, and
+`unsafe` outside the boundary crates, with their lints, is its rule `unsafe`
+(`scripts/repo-rules-config.test.sh` plants a violation of each). A symlinked `.md` is not read: the template's 14 `LICENSE-FSL.md` links all point at the root file, which is checked; a good link to a symlink is reported as missing ([tinkworks/repo-rules#55](https://github.com/tinkworks/repo-rules/issues/55)). A project with no `.md` at all gets exit 2 from the rule. Locally a missing
 tool is skipped; CI passes `--require`. Not adopted: shfmt (a style-only rewrite of every script)
 and yamllint (actionlint already parses every workflow).
 
@@ -329,7 +542,7 @@ and yamllint (actionlint already parses every workflow).
 For `ci.yml`'s pull request jobs, see the next section. The Hosts workflow can run its macOS or Windows tests on the repository's own machines. Set the
 repository variable `MACOS_RUNNER_POOL` or `WINDOWS_RUNNER_POOL` to the pool's labels as a JSON
 array (`["self-hosted","macOS","ARM64"]`); unset, the job uses the hosted runner. The `route`
-job (`scripts/ci/runner.sh`, tested by `runner.test.sh`) picks the runner, and uses the pool only
+job (`scripts/ci/ci-setup.sh runner`, tested in ci-setup) picks the runner, and uses the pool only
 when all three hold:
 
 - the variable is set;

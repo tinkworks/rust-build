@@ -4,14 +4,18 @@ name: CI
 # goes, the newest push waits and replaces any older waiting one. One run then covers every merge
 # since the last finished run, and the `ci` job's summary lists that range (scripts/ci/result.sh).
 # PRs cancel their own superseded runs. Any job can be run alone at any commit to bisect or
-# forward-fix a red main: "Run workflow" (jobs, ref), or `scripts/ci/dispatch.sh ci <jobs> <ref>`
-# (repository_dispatch, which cloud agent sessions can send). docs/ci.md has the model.
+# forward-fix a red main: ci-dispatch.yml calls this file with `jobs` and `ref`, so a dispatched
+# run's checks are `dispatch / <job>` and never the required `ci` (#250). docs/ci.md has the model.
 on:
   push:
     branches: [main]
   pull_request:
   merge_group:
-  workflow_dispatch:
+  # The sample: main's tip every hour, in a group of its own (docs/ci.md, "The hourly sample").
+  schedule:
+    - cron: "37 * * * *"
+  # Dispatches only, from ci-dispatch.yml: github.event_name stays the caller's event.
+  workflow_call:
     inputs:
       jobs:
         description: "Comma-separated job ids (static,lint,cross,features,test,integration,coverage,build) or all"
@@ -22,12 +26,14 @@ on:
         description: "Branch, tag or full commit SHA to check out (default: the workflow's ref). A full SHA starts fastest"
         required: false
         type: string
-  repository_dispatch:
-    types: [ci]
 
 concurrency:
-  # Dispatched runs each get their own group, so they never queue behind or displace main's run.
-  group: ci-${{ contains(fromJSON('["workflow_dispatch","repository_dispatch"]'), github.event_name) && github.run_id || github.ref }}
+  # GitHub keeps one running and one pending run per group, and a third push cancels the pending one even
+  # with `cancel-in-progress: false`. So on a busy main one run finishes per CI duration, and the commits
+  # whose runs were cancelled while pending never get a verdict of their own.
+  # Dispatched and scheduled runs each get their own group: they never queue behind or displace main's
+  # run, and no push cancels them.
+  group: ci-${{ contains(fromJSON('["workflow_dispatch","repository_dispatch","schedule"]'), github.event_name) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -43,31 +49,56 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
+  # The release's bump pull request (branch release-bump, .github/workflows/release.yml) holds the release lock
+  # until it merges. When its diff is only that (scripts/release/scope.sh), the jobs below don't run, so a red main
+  # can't hold the lock; anything else in it is a full run. No other pull request gets a runner here, or waits.
+  scope:
+    if: github.event_name == 'pull_request' && github.head_ref == 'release-bump' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.scope.outputs.only }}
+    steps:
+      # main as the pull request merges into it, never the pull request's files: the diff can't change its judge.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        run: |
+          set -euo pipefail
+          merge=$(git rev-parse HEAD)
+          git checkout -q --detach "$merge^1"
+          RELEASE_PLAN=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          export RELEASE_PLAN
+          bash scripts/release/scope.sh "$merge^1" "$merge" | tee -a "$GITHUB_OUTPUT"
+
   # Everything that builds nothing, at the same time on one runner (scripts/ci/together.sh): seconds.
   # One job, because each job of a pull request waits for a runner of its own.
   static:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       released: ${{ steps.released.outputs.crates }}
+      same-verdict: ${{ steps.same-verdict.outputs.same }}
     steps:
       # The code, the toolchain and the dependencies, at the same time (docs/ci.md, "Getting a job ready").
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: kaeawc/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
           # What `cargo deny` and `cargo shear` read: every crate's source, unpacked. Nothing is built.
           # Never ~/.cargo/registry/index: `cargo deny` reads there which versions are yanked and doesn't
-          # refresh it, so a cached one would hide a yank.
+          # refresh it, so a cached one would hide a yank. Nor ~/.cargo/git: a cached checkout would hide
+          # that a git dependency is gone upstream.
           deps-path: |
             ~/.cargo/registry/cache
             ~/.cargo/registry/src
-            ~/.cargo/git/db
-            ~/.cargo/git/checkouts
       # In a VM of the pool, or when ci-setup failed: the code alone.
       - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,8 +106,9 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check tla
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted'
@@ -94,13 +126,18 @@ jobs:
         if: runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-missing shellcheck typos zizmor cargo-deny cargo-shear)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: runner.environment == 'github-hosted'
-        run: scripts/ci/actionlint.sh
+        run: scripts/ci/ci-setup.sh tools install --dir "$HOME/.local/bin" actionlint
+      # The required check must always report on pull requests and merge queue entries. `cache-prune`
+      # is deliberately outside `ci`'s verdict: a failed prune doesn't judge the merge.
+      - run: ci-verdict workflows --outside ci.yml:cache-prune
       - name: Checks
         env:
           TLA: ${{ steps.changes.outputs.tla }}
@@ -111,13 +148,14 @@ jobs:
           checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
           # strip:desktop end
           # `unsafe` only in the boundary crates repo-rules.toml lists, under their lints (docs/unsafe-boundaries.md).
-          checks+=(unsafe scripts/check-unsafe.sh)
+          # shellcheck disable=SC2016 # the command is expanded by the check's own shell
+          checks+=(unsafe '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe')
           # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
           checks+=(repo-rules scripts/ci/repo-rules.sh)
           # What the change did to Cargo.lock, with a pinned binary.
           checks+=(lock-rules scripts/ci/lock-rules.sh)
-          # Workflows, shell scripts and their tests, spelling, workflow security, Markdown links.
-          for check in actionlint shellcheck typos zizmor links scripts; do
+          # Workflows, shell scripts and their tests, spelling, workflow security.
+          for check in actionlint shellcheck typos zizmor scripts; do
             checks+=("$check" "scripts/lint.sh --require $check")
           done
           # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec
@@ -138,25 +176,33 @@ jobs:
           deps: ${{ steps.setup.outputs.deps }}
           deps-key: ${{ steps.setup.outputs.deps-key }}
           deps-path: ${{ steps.setup.outputs.deps-path }}
+      # Whether the pull request leaves alone what the `ci` job runs. If not, or if git can't tell, `ci`
+      # runs all of it, so a change that breaks it is red here and not on the next failed run.
+      - id: same-verdict
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- .github scripts/ci; then echo "same=true" >> "$GITHUB_OUTPUT"; fi
       # `semver` has something to check, and gets a runner, only once a crate has a release.
       - name: Released crates
         id: released
         if: github.event_name == 'pull_request'
         run: |
-          crates=$(bash scripts/release/publish.sh released)
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          crates=$("$plan" publish released)
           echo "${crates:-none}"
           echo "crates=$(paste -sd, - <<<"$crates")" >> "$GITHUB_OUTPUT"
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-lint', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: kaeawc/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -170,8 +216,13 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
+        env:
+          EVENT: ${{ github.event_name }}
+      - id: kani
+        run: scripts/ci/verdict.sh kani
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
@@ -179,7 +230,7 @@ jobs:
       - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
       # The workspace crates, which the dependencies' entry leaves out: main's last entry, its sources dated so
-      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      # cargo rebuilds only what this commit changed (scripts/ci/ci-setup.sh workspace-cache, docs/ci.md).
       - id: workspace
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -188,22 +239,22 @@ jobs:
           key: workspace-lint-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: workspace-lint-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
-      # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
+        run: scripts/ci/ci-setup.sh workspace-cache unpack "$HOME/.cache/rb-workspace"
+      # ci-setup recover: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
       # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --profile ci -- -D warnings
+        run: scripts/ci/ci-setup.sh recover -- cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+        run: scripts/ci/ci-setup.sh recover -- cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
+        run: scripts/ci/ci-setup.sh recover -- cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
-        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+        run: scripts/ci/ci-setup.sh workspace-cache pack "$HOME/.cache/rb-workspace"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -218,27 +269,28 @@ jobs:
           deps-path: ${{ steps.setup.outputs.deps-path }}
       # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
       # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
-      - name: Kani (${{ steps.changes.outputs.kani }})
-        if: steps.changes.outputs.kani != ''
+      - name: Kani (${{ steps.kani.outputs.kani }})
+        if: steps.kani.outputs.kani != ''
         env:
-          CRATES: ${{ steps.changes.outputs.kani }}
+          CRATES: ${{ steps.kani.outputs.kani }}
         run: |
-          cargo install --locked "kani-verifier@$(scripts/ci/tools.sh version kani-verifier)"
+          cargo install --locked "kani-verifier@$(scripts/ci/ci-setup.sh tools version kani-verifier)"
           cargo kani setup
           # shellcheck disable=SC2086 # one argument per crate
           scripts/verify.sh --require kani $CRATES
 
-  # The code for macOS and Windows, and the loom tests: a job of their own because `lint` and `test`
-  # decide when a pull request is done, and these don't need what those two build.
+  # The code for macOS and Windows, the loom tests and a pull request's attestation: a job of their own
+  # because `lint` and `test` decide when a pull request is done, and these don't need what those two build.
   cross:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-cross', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: kaeawc/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -253,16 +305,69 @@ jobs:
           clean: ${{ runner.environment == 'github-hosted' }}
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
+      # Pre-push attestations (docs/attest.md): verifies the gate's signed statement for the PR head
+      # (refs/attest/<sha>) against the base's signer allowlist and the gate's plan for this change, and
+      # says in the summary whether it was verified, absent, not eligible or rejected. Here, not in a job
+      # of its own, because it needs neither `lint`'s nor `test`'s build and every job of a pull request
+      # waits for a runner (#167). Informational for now: these steps never turn `cross` red, and no
+      # job is skipped on their account. Forks get no attested path. On every pull request, Rust or not,
+      # on a GitHub-hosted runner as before (a pool VM skips them).
+      # First in the job: nothing of the pull request's code has run yet on this runner to tamper with it.
+      # The head commit, not the merge: the gate signed the head's tree. Moved out of the workspace
+      # before anything runs in it, so the verifier is built from the head's checkout alone (no
+      # parent directory's .cargo/config.toml), as in a job of its own.
+      - id: attest-checkout
+        timeout-minutes: 3
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'github-hosted' }}
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: attest-head
+      - id: attest
+        timeout-minutes: 3
+        if: ${{ !cancelled() && steps.attest-checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          mv attest-head "$RUNNER_TEMP/attest-head"
+          cd "$RUNNER_TEMP/attest-head"
+          scripts/ci/attest.sh fetch >> "$GITHUB_OUTPUT"
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+      # The toolchain the head pins: the one this job has, unless main moved it since the PR branched.
+      - name: attest verify
+        timeout-minutes: 10
+        if: ${{ !cancelled() && steps.attest.outputs.verify == 'true' }}
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/attest-head
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          scripts/ci/attest.sh verify || {
+            echo "::warning title=attest::rejected or not verified: see the run summary"
+            exit 1
+          }
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust --check loom
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
         run: scripts/ci/vm-tools.sh
       - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
-      # The workspace crates for both targets, as in `lint` (scripts/ci/workspace-cache.sh, docs/ci.md).
+      # The workspace crates for both targets, as in `lint` (scripts/ci/ci-setup.sh workspace-cache, docs/ci.md).
       - id: workspace
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -271,7 +376,7 @@ jobs:
           key: workspace-cross-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: workspace-cross-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
+        run: scripts/ci/ci-setup.sh workspace-cache unpack "$HOME/.cache/rb-workspace"
       # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
       # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
       - if: steps.changes.outputs.rust == 'true'
@@ -285,7 +390,7 @@ jobs:
         run: scripts/verify.sh --require loom
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
-        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+        run: scripts/ci/ci-setup.sh workspace-cache pack "$HOME/.cache/rb-workspace"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -315,8 +420,9 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
@@ -328,9 +434,11 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - id: tools
         if: steps.changes.outputs.rust == 'true'
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-hack)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-hack)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
@@ -340,13 +448,13 @@ jobs:
           RUSTFLAGS: -D warnings
 
   # crates.io semver: a PR must not break the public API of a crate that is already published
-  # (scripts/release/publish.sh api; README "Releases → crates.io"). An intended
+  # (release-plan publish api; README "Releases → crates.io"). An intended
   # break: label the PR `breaking-change` and re-run this job (the label is read at run time, so a
   # re-run sees it). It starts only once a crate has a release, which `static` looks up: until then
   # it would hold a runner to find nothing.
   semver:
     needs: static
-    if: github.event_name == 'pull_request' && needs.static.outputs.released != ''
+    if: github.event_name == 'pull_request' && !cancelled() && needs.static.result == 'success' && needs.static.outputs.released != ''
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-semver', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
@@ -378,61 +486,33 @@ jobs:
         if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       - name: No accidental breaking change
         if: steps.label.outputs.check == 'true'
-        run: bash scripts/release/publish.sh api
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" publish api
 
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
-  # Pre-push attestations (docs/attest.md): verifies the gate's signed statement for the PR head
-  # (refs/attest/<sha>) against the base's signer allowlist and the gate's plan for this change, and
-  # says in the summary whether it was verified, absent, not eligible or rejected. Red only on a
-  # rejection. Informational for now: `ci` doesn't need it and no job is skipped on its account.
-  # Forks get no attested path.
-  attest:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The head commit, not the merge: the gate signed the head's tree.
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-      - id: fetch
-        run: scripts/ci/attest.sh fetch >> "$GITHUB_OUTPUT"
-        env:
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
-          GH_TOKEN: ${{ github.token }}
-      - if: steps.fetch.outputs.verify == 'true'
-        uses: ./.github/actions/toolchain
-      - if: steps.fetch.outputs.verify == 'true'
-        run: scripts/ci/attest.sh verify
-        env:
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
-
   test:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    needs: scope
+    if: needs.scope.outputs.only != 'true' && !cancelled() && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
+    env:
+      PBT_SEED: "20261212"
+      PBT_FAILURE_DIR: none
     steps:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: kaeawc/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -446,8 +526,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust --check release
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
@@ -455,7 +536,7 @@ jobs:
       - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
       # The workspace crates, which the dependencies' entry leaves out: main's last entry, its sources dated so
-      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      # cargo rebuilds only what this commit changed (scripts/ci/ci-setup.sh workspace-cache, docs/ci.md).
       - id: workspace
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -464,14 +545,16 @@ jobs:
           key: workspace-test-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: workspace-test-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
+        run: scripts/ci/ci-setup.sh workspace-cache unpack "$HOME/.cache/rb-workspace"
       - id: tools
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Property and model tests (tear-pbt) run at a fixed seed here, so a PR's result is
@@ -479,14 +562,23 @@ jobs:
       # Under scripts/leak-check.sh: the run fails if it leaves an `rb-test-*` directory
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
+      # The e2e release-script tests, the slowest, run on a pull request only when something they
+      # read changed (`release` in ci-verdict.toml); main runs them all. A new one takes a name the
+      # filter in scripts/ci/release-filter.sh matches (apps/rb/tests/e2e.rs says which).
+      # scripts/prepush.sh skips them with the same filter.
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci
+        run: |
+          filter=()
+          if [[ "$RELEASE" == false ]]; then
+            skip=$(scripts/ci/release-filter.sh)
+            filter=(-E "$skip")
+          fi
+          scripts/leak-check.sh scripts/ci/ci-setup.sh recover -- cargo nextest run --locked --cargo-profile ci --profile ci "${filter[@]}"
         env:
-          PBT_SEED: "20261212"
-          PBT_FAILURE_DIR: none
+          RELEASE: ${{ steps.changes.outputs.release }}
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
-        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+        run: scripts/ci/ci-setup.sh workspace-cache pack "$HOME/.cache/rb-workspace"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -514,8 +606,8 @@ jobs:
           deps-path: ${{ steps.setup.outputs.deps-path }}
 
   # The Postgres and Valkey backends against real servers, on every Postgres major still in
-  # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
-  # throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
+  # community support: the `*_on_test_backend` tests (which `test` runs on the fakes, or on pgmem
+  # with `--features postgres`) on a throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
   # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. One job for every major: the tests take
   # about a second, and the setup and build before them about 30. Add a major to POSTGRES_MAJORS when it
   # ships, drop one at its end of life.
@@ -534,8 +626,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
@@ -543,7 +636,7 @@ jobs:
       - if: steps.changes.outputs.rust == 'true'
         run: |
           # shellcheck disable=SC2086 # one argument per major
-          scripts/ci/services.sh start $POSTGRES_MAJORS
+          scripts/ci/ci-setup.sh services start $POSTGRES_MAJORS
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
@@ -555,22 +648,24 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Builds the `rb` binary too, for the certificate below.
       - if: steps.changes.outputs.rust == 'true'
         run: cargo nextest run --no-run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/services.sh wait
+        run: scripts/ci/ci-setup.sh services wait
       # Postgres starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
-          scripts/ci/services.sh tls pgtls
+          scripts/ci/ci-setup.sh services tls pgtls
       # Every major runs, also after one failed.
       - name: Tests on each Postgres major
         if: steps.changes.outputs.rust == 'true'
@@ -607,8 +702,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
@@ -624,9 +720,11 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-llvm-cov cargo-nextest)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-llvm-cov cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
@@ -651,8 +749,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@4bb40437b427968cd2a293a695e306f2c0616395 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
@@ -672,7 +771,7 @@ jobs:
 
   # After a main push saved its workspace entries (lint, cross, test): the copies they supersede go now,
   # not at the daily Audit, so one entry per job and push doesn't fill the 10 GB cache in a busy
-  # day (scripts/ci/cache-prune.sh, docs/ci.md "Caches"). Not in `ci`'s needs: a failed prune
+  # day (scripts/ci/ci-setup.sh prune --caches --delete, docs/ci.md "Caches"). Not in `ci`'s needs: a failed prune
   # doesn't judge the merge; the Audit sweep and budget check still run daily.
   cache-prune:
     if: always() && github.event_name == 'push' && (needs.lint.result == 'success' || needs.cross.result == 'success' || needs.test.result == 'success')
@@ -686,37 +785,45 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
-      - run: scripts/ci/cache-prune.sh
+          sparse-checkout: |
+            ci
+            scripts/ci
+      # Drops superseded copies without a budget check; the 8 GiB budget check is Audit's.
+      - run: scripts/ci/ci-setup.sh prune --caches --delete --no-budget
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   # The one check to require: red if any job above failed or was cancelled, green if the rest
   # passed or were skipped. On main it also lists the merges this run covers; on a pull request,
   # the base it tested and whether main was red there too.
   ci:
     if: always()
-    needs: [static, lint, cross, features, semver, test, integration, coverage, build]
+    needs: [static, scope, lint, cross, features, semver, test, integration, coverage, build]
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
       checks: read # the `failed test` annotations of main's runs
-    env:
-      # A green pull request has nothing to report, and everyone waits for this job: it ends without a
-      # checkout. The same rule as result.sh, which judges every other run. Anything but `true` goes there.
-      GREEN_PR: ${{ github.event_name == 'pull_request' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     steps:
-      - if: env.GREEN_PR == 'true'
-        run: echo "ci is green, every job passed or was skipped" | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: env.GREEN_PR != 'true'
+      # A green pull request has nothing to report, and everyone waits for this job: it ends here, without a
+      # checkout. The rule for green is result.sh's, and result.test.sh compares the two; whatever this step
+      # doesn't call green goes to result.sh, which gives the verdict.
+      - id: green
+        if: github.event_name == 'pull_request' && needs.static.outputs.same-verdict == 'true'
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          if jq -e 'type == "object" and length > 0 and all(.[]; type == "object" and (.result == "success" or .result == "skipped"))' <<<"$NEEDS" >/dev/null; then
+            echo "green=true" >> "$GITHUB_OUTPUT"
+            echo "ci is green: every job passed or was skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.green.outputs.green != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - if: env.GREEN_PR != 'true'
+      - if: steps.green.outputs.green != 'true'
         run: scripts/ci/result.sh
         env:
           NEEDS: ${{ toJSON(needs) }}

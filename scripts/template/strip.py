@@ -66,8 +66,8 @@ def line(path, text):
 
 COMPONENTS = {
     "bazel": Component(
-        summary="the Bazel build and its BuildBuddy setup (MODULE.bazel, BUILD files, bazel/, "
-        "buildbuddy.yaml) and docs/bazel.md; Cargo is untouched",
+        summary="the Bazel build and its CI (MODULE.bazel, BUILD files, bazel/, "
+        ".github/workflows/bazel.yml) and docs/bazel.md; Cargo is untouched",
         paths=(
             ".bazelignore",
             ".bazelrc",
@@ -75,7 +75,7 @@ COMPONENTS = {
             "BUILD.bazel",
             "MODULE.bazel",
             "bazel",
-            "buildbuddy.yaml",
+            ".github/workflows/bazel.yml",
             "docs/bazel.md",
             "tools/ci-spikes/scripts/bazel-bench.py",
             "apps/rb/BUILD.bazel",
@@ -101,12 +101,13 @@ COMPONENTS = {
                 "    std::path::absolute(&manifest).expect(\"an absolute manifest dir\").join(\"../..\")\n",
                 "    std::path::Path::new(&manifest).join(\"../..\")\n",
             ),
+            Edit(".github/workflows/ci-tick.yml", ',"bazel"', "", every=True),
         ),
         leftovers=(r"(?i)\bbazel", r"(?i)buildbuddy"),
     ),
     "boundary-example": Component(
         summary="crates/rb-boundary-example (the compiled unsafe-boundary example) and the Miri "
-        "workflow that tests it; scripts/check-unsafe.sh then allows `unsafe` nowhere",
+        "workflow that tests it; repo-rules.toml then allows `unsafe` nowhere",
         paths=(
             "crates/rb-boundary-example",
             ".github/workflows/miri.yml",
@@ -131,6 +132,7 @@ COMPONENTS = {
             Edit("docs/ci.md", " `miri`: `miri`.", ""),
             Edit("docs/ci.md", " `miri`,", ""),
             line("scripts/ci/dispatch.sh", "#               miri    miri"),
+            Edit(".github/workflows/ci-tick.yml", '"Miri",', "", every=True),
         ),
         leftovers=(
             r"rb-boundary-example",
@@ -180,12 +182,11 @@ COMPONENTS = {
             ),
             Edit("README.md", "`rb_client::loadgen`, and the desktop app's load card", "`rb_client::loadgen`"),
             Edit("README.md", "`rb admin`, and the desktop app (traffic, health, embedded server)", "`rb admin`"),
-            Edit("README.md", "- **Gates:** `desktop/Cargo.toml` must match `workspace.package.version`, the commit must be on\n  `main`,", "- **Gates:** the commit must be on `main`,"),
             line("README.md", "- **Desktop app:** a macOS `.app` (ad-hoc signed), a Linux tar.gz and a Windows zip."),
             Edit(
                 "README.md",
-                "3. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,\n   `HOMEBREW_TAP=false` skips the tap.",
-                "3. Optional repository variable: `HOMEBREW_TAP=false` skips the tap.",
+                "4. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,\n   `HOMEBREW_TAP=false` skips the tap.",
+                "4. Optional repository variable: `HOMEBREW_TAP=false` skips the tap.",
             ),
             Edit("crates/rb-core/src/lib.rs", "the server, client, CLI and desktop app.", "the server, client and CLI."),
             Edit("crates/rb-server/src/store.rs", "//! tests, demos and the desktop app's embedded server.", "//! tests and demos."),
@@ -227,6 +228,7 @@ COMPONENTS = {
         edits=(
             line("AGENTS.md", "- `fuzz/` — cargo-fuzz targets for the network parsers: own workspace, pinned nightly (docs/fuzzing.md)."),
             Edit("crates/rb-tunnel/src/target.rs", "// Found by the `tunnel_path` fuzz target: ", "// Found by fuzzing: "),
+            Edit(".github/workflows/ci-tick.yml", '"Fuzz",', "", every=True),
         ),
         leftovers=(
             r"fuzz/",
@@ -277,7 +279,7 @@ COMPONENTS = {
                 "`[z`, which encoded back as `z` (`rb_tunnel::target`, test `a_bracket_in_a_decoded_host_is_refused`).",
             ),
             Edit("docs/timing-tests.md", "\nThe tunnel tests (`rb_tunnel` unit tests and `settle` in `apps/rb/tests/e2e.rs`) wait for\nconnections to close the same way.\n"),
-            Edit("scripts/release/update-brew-formula.sh", "load generator and TLS tunnel (rb)", "and load generator (rb)"),
+            Edit(".github/workflows/release.yml", "load generator and TLS tunnel (rb)", "and load generator (rb)"),
         ),
         leftovers=(
             r"rb-tunnel",
@@ -321,7 +323,7 @@ COMPONENTS = {
                 " `rb-web` embeds\n"
                 "  `web/dist` in a checkout; for the packaged crate the release copies the built UI into the\n"
                 "  crate's gitignored `dist/`, which its `include` packages, so a published `rb-web` serves the UI.\n"
-                "  cargo counts that copy as uncommitted, so `publish.sh` passes `--allow-dirty` only after\n"
+                "  cargo counts that copy as uncommitted, so `release-plan publish` passes `--allow-dirty` only after\n"
                 "  checking that git shows no modified or untracked file.",
             ),
             line("CONTRIBUTING.md", "- Web UI: bun, at the version in `web/package.json` `packageManager`."),
@@ -330,7 +332,6 @@ COMPONENTS = {
             Edit(".github/workflows/release.yml", "TLS, WebSockets, web UI", "TLS, WebSockets"),
             Edit("apps/rb/Cargo.toml", " (what `--features web` mounts)", ""),
             Edit("apps/rb/tests/e2e.rs", "    // What `rb serve --features web` mounts: here a stand-in for the embedded UI.\n", "    // A stand-in for an app mounted behind the API (a single-page UI, say).\n"),
-            Edit("apps/rb/tests/e2e.rs", "// rb-web packages the release's copy of web/dist from its gitignored dist/, which cargo counts as\n// uncommitted.", "// A crate can package a generated, gitignored file, which cargo counts as uncommitted."),
             Edit("changelog.d/README.md", ", `web/src/`", ""),
             Edit("ci/Dockerfile", ", Valkey and the web UI.", " and Valkey."),
             Edit("AGENTS.md", ", the TS\n  types (`make types`).", "."),
@@ -339,12 +340,10 @@ COMPONENTS = {
             Edit("docs/ci.md", "a docs- or web-only PR", "a docs-only PR"),
             Edit("docs/ci.md", " `web`: `web`, `e2e`.", ""),
             Edit("docs/ci.md", " `web`,", ""),
-            Edit("scripts/release/publish.sh", "(rb-web's dist/, the release's copy of web/dist)", "(a crate's generated dist/, say)"),
             line("scripts/ci/dispatch.sh", "#               web     web,e2e"),
             Edit(".github/workflows/ci.yml", "# Docs- or web-only PR:", "# Docs-only PR:", every=True),
-            Edit(".github/workflows/hosts.yml", "# Docs- or web-only PR,", "# Docs-only PR,"),
             # Generated by waaagh's routines.sh, which lists the workflows that exist.
-            Edit(".github/workflows/ci-tick.yml", '"Release","Web"]', '"Release"]'),
+            Edit(".github/workflows/ci-tick.yml", '"Web",', "", every=True),
         ),
         leftovers=(
             r"rb-web",

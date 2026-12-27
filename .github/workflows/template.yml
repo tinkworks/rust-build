@@ -57,7 +57,7 @@ jobs:
         run: |
           full=true
           if [[ "$EVENT" == pull_request ]]; then changed=$(git diff --name-only --no-renames HEAD^1 HEAD); fi
-          if [[ "$EVENT" == pull_request ]] && ! grep -qE '^(scripts/template/|\.claude/skills/new-tool/|scripts/ci/result\.sh$|ci/tools\.txt$|\.github/workflows/(ci|template)\.yml$)' <<<"$changed"; then
+          if [[ "$EVENT" == pull_request ]] && ! grep -qE '^(scripts/template/|\.claude/skills/new-tool/|scripts/ci/pinned-binary\.sh$|ci/tools\.(txt|sha256)$|ci-verdict\.toml$|\.github/workflows/(ci|template)\.yml$)' <<<"$changed"; then
             full=false
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
@@ -73,9 +73,11 @@ jobs:
       - id: tools
         if: steps.scope.outputs.full == 'true'
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest cargo-deny)" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest cargo-deny)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.scope.outputs.full == 'true'
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       # The renamed copy lives outside the checkout; rust-cache caches ./target, so build there.

@@ -4,6 +4,9 @@ Research and proposal, 2026-11-21. Nothing here is implemented yet. The draft wo
 scripts below are meant to be copied into `.github/workflows/release.yml` and
 `scripts/release/` once the open questions at the end are settled.
 
+Since #255 a release is no longer started by a tag or a merged release PR: README "Releases" describes what
+replaced the trigger, `bump.sh` and the version gate below.
+
 ## TL;DR
 
 - **Trigger:** the owner pushes an immutable `vX.Y.Z[-pre]` tag (with `scripts/release/bump.sh`
@@ -18,9 +21,9 @@ scripts below are meant to be copied into `.github/workflows/release.yml` and
   x86_64 MSVC. Release builds use `--locked --profile dist` and restore no caches.
 - **Outputs:** `rb-<ver>-<target>.tar.gz|zip`, a CycloneDX SBOM per archive, desktop app archives
   for 3 OSes, one sorted `SHA256SUMS`, GitHub artifact attestations (SLSA provenance for every
-  file, SBOM attestation per archive), a multi-arch GHCR image `ghcr.io/kaeawc/rust-build` with
+  file, SBOM attestation per archive), a multi-arch GHCR image `ghcr.io/tinkworks/rust-build` with
   BuildKit provenance and SBOM plus a GitHub attestation, and a Homebrew formula in
-  `kaeawc/homebrew-tap` for stable tags.
+  `tinkworks/homebrew-tap` for stable tags.
 - **Smoke tests:** every archive is checksum-verified, extracted on a clean runner of its own
   OS/arch (musl inside Alpine, x86_64 macOS on an Intel runner), and exercised with
   `--version`, `serve`, `get` (h1 and h2 over TLS), `loadgen` and `cert`. The image runs `/healthz`
@@ -138,7 +141,7 @@ cross-compiling.
 that the tree is clean, on `main` and level with `origin/main`, and that the tag doesn't exist
 (tags are immutable). It then rewrites `workspace.package.version` and the desktop `[package]`
 version, refreshes both lockfiles with `cargo metadata`, optionally turns `## [Unreleased]` in
-`CHANGELOG.md` into `## [X.Y.Z] - date`, runs `cargo c && cargo lint && cargo t` and
+`CHANGELOG.md` into `## [X.Y.Z] - date`, runs `cargo lint` and `cargo t`, and
 `cd desktop && cargo check --locked`, commits `Release vX.Y.Z`, creates an annotated tag, and
 with `--push` runs `git push --atomic origin main vX.Y.Z`. CI and the release start together, and
 the release waits for CI.
@@ -176,8 +179,8 @@ that an optional channel shouldn't fail or skip the main release.
 | `x86_64-apple-darwin` | `macos-15` | cross from arm64 (`rustup target add`; Apple clang ships both SDKs, krit does the same) | `.tar.gz` | `macos-15-intel` (actual Intel) |
 | `x86_64-pc-windows-msvc` | `windows-2025` | native, `rust-lld` (repo config), `-C target-feature=+crt-static` so there's no VC++ redistributable dependency | `.zip` | `windows-2025` |
 
-Why gnu *and* musl: gnu is the default (Homebrew on Linux, fastest allocator for a load
-generator), and musl is the static, portable one (Alpine, ancient distros, scratch containers),
+Why gnu *and* musl: gnu is the default (fastest allocator for a load generator;
+Homebrew on Linux too until 2026-12-22, musl since), and musl is the static, portable one (Alpine, ancient distros, scratch containers),
 matching krit's extra `linux_musl` archive. Dropping musl leaves 5 targets if the matrix needs
 trimming. musl's malloc is noticeably slower under tokio's multi-threaded load, and the release
 notes should say so.
@@ -205,7 +208,7 @@ rb-0.2.0-aarch64-apple-darwin.cdx.json   (CycloneDX SBOM for that target)
 ```
 
 The `<name>-<version>-<target>` pattern is one that cargo-binstall's default URL templates try,
-so `cargo binstall --git https://github.com/kaeawc/rust-build rb` can find the archives. This is
+so `cargo binstall --git https://github.com/tinkworks/rust-build rb` can find the archives. This is
 untested, because `publish = false` keeps rb off crates.io.
 
 ### 2.5 Checksums and attestations
@@ -217,12 +220,12 @@ untested, because `publish = false` keeps rb off crates.io.
 - **Build provenance**: `actions/attest` with `subject-checksums: dist/SHA256SUMS` makes one SLSA
   provenance attestation covering every file. It runs in the `release` job *before* the release
   is published, then checks itself with `gh attestation verify`. Users run
-  `gh attestation verify rb-0.2.0-x86_64-unknown-linux-gnu.tar.gz -R kaeawc/rust-build`.
+  `gh attestation verify rb-0.2.0-x86_64-unknown-linux-gnu.tar.gz -R tinkworks/rust-build`.
 - **SBOM**: `cargo cyclonedx --target <triple>` (installed with `taiki-e/install-action`, which has
   a `cargo-cyclonedx` manifest) runs in each build job, so the SBOM lists exactly that target's
   dependency graph. The SBOMs ship as release assets and get an `actions/attest` SBOM
   attestation per archive (`sbom-path`), in a small matrix job after the release. The repo's
-  GitHub dependency-graph SBOM (`gh api repos/kaeawc/rust-build/dependency-graph/sbom`) works as
+  GitHub dependency-graph SBOM (`gh api repos/tinkworks/rust-build/dependency-graph/sbom`) works as
   a fallback that needs no install, but it covers the whole repo, including dev-deps and
   desktop.
 - `actions/attest-build-provenance` and `actions/attest-sbom` are now thin wrappers, and
@@ -235,8 +238,8 @@ untested, because `publish = false` keeps rb off crates.io.
 
 ### 2.6 GHCR image
 
-- Image: `ghcr.io/kaeawc/rust-build`. Tags: `X.Y.Z` always; `X.Y` and `latest` for stable tags
-  only.
+- Image: `ghcr.io/tinkworks/rust-build`. Tags: `X.Y.Z` always; `X.Y` and `latest` for stable tags
+  only. (Since 2026-12-22 both move only forward, and an `X.Y.Z` that is there stays on its image.)
 - **Native per-arch builds** on `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) from the
   unchanged `ci/Dockerfile` (`rust:1.99.1-slim-bookworm` → `distroless/cc-debian12:nonroot`).
   No QEMU, because thin-LTO Rust under emulation is very slow.
@@ -251,7 +254,7 @@ untested, because `publish = false` keeps rb off crates.io.
   `index:org.opencontainers.image.*` annotations. GHCR reads `source` to link the package to the
   repo and shows `description`. It then attests the index digest with
   `actions/attest` (`push-to-registry: true`) and verifies with
-  `gh attestation verify oci://ghcr.io/kaeawc/rust-build:X.Y.Z -R kaeawc/rust-build`.
+  `gh attestation verify oci://ghcr.io/tinkworks/rust-build:X.Y.Z -R tinkworks/rust-build`.
 - The image binary is built from source by the Dockerfile rather than copied from the release
   archive. That keeps the glibc match between builder and runtime (bookworm → debian12) and
   needs no Dockerfile change. Both come from the same tagged tree with `--locked`.
@@ -260,12 +263,19 @@ untested, because `publish = false` keeps rb off crates.io.
 
 ### 2.7 Homebrew
 
-- **Formula** `Formula/rust-build.rb` in `kaeawc/homebrew-tap`, installing `bin/rb` from the
-  prebuilt archives: on_macos arm/intel, and on_linux arm/intel using the **gnu** builds. It
+- **The tap** is `tinkworks/homebrew-tap` since 2026-12-23. Its CI checks every formula, and the release runs
+  its `scripts/check.sh names`. The points below and the drafts in §5 and §6 were written for
+  the owner's personal tap, which came before it.
+- **Formula** `Formula/rust-build.rb` in the tap, installing `bin/rb` from the
+  prebuilt archives: on_macos arm/intel, and on_linux arm/intel using the **gnu** builds
+  (musl since 2026-12-22, see below). It
   includes `livecheck :github_latest` and `test do assert_match "rb #{version}", ...`. A formula
   rather than krit's cask, because it's a CLI, the tap's `formula-audit.yml` already runs
   `brew audit`/`install`/`test` on `Formula/**`, and casks are for apps. The desktop app could
   be `Casks/rust-build-desktop.rb` later, but only once it's notarized.
+- Since 2026-12-22 `release-plan brew` renders it, with the **musl** builds for Linux, and the `homebrew`
+  job of `release.yml` pushes it, after the job `formula`, without the token, ran the tap's own check; the
+  script below and in §6.5 is gone. The proposal was:
 - Rendered by `scripts/release/update-brew-formula.sh` (§6.5) from `SHA256SUMS`. It clones the
   tap with `HOMEBREW_TAP_TOKEN` (a fine-grained PAT with Contents: write on `homebrew-tap`, stored
   in the `release` environment), commits `rust-build vX.Y.Z` and pushes. It does nothing if
@@ -276,7 +286,7 @@ untested, because `publish = false` keeps rb off crates.io.
   over the changed `Formula/*.rb`, or add `rust-build`. That workflow also uses
   `Homebrew/actions/setup-homebrew@master` unpinned, which the tap's settings allow but
   rust-build's wouldn't.
-- Users install with `brew install kaeawc/tap/rust-build`, which puts `rb` on PATH.
+- Users install with `brew install tinkworks/tap/rust-build`, which puts `rb` on PATH.
 
 ### 2.8 Desktop app: release and nightly
 
@@ -349,7 +359,9 @@ Small desktop fixes before the first release:
 - The release is created as a **draft**, all assets are uploaded and attested, and only then is
   it published. That works with GitHub's immutable releases (published assets can't change) and
   makes reruns idempotent: an existing draft gets `upload --clobber`, and an already-published
-  release is a no-op.
+  release is a no-op. (Since 2026-12-22 the jobs after `release` take the published files, not the ones a
+  rerun built again: their checksums differ. And a run publishes only a draft it made itself: one that is there
+  already can hold another commit's files.)
 - Dependabot's `github-actions` ecosystem already covers new workflow files, so the pins below
   stay current.
 
@@ -457,7 +469,7 @@ env:
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
   RUST_BACKTRACE: short
-  IMAGE: ghcr.io/kaeawc/rust-build
+  IMAGE: ghcr.io/tinkworks/rust-build
 
 # No Actions caches anywhere in this workflow: release builds start from scratch with --locked.
 
@@ -901,21 +913,10 @@ jobs:
           subject-checksums: dist/SHA256SUMS
       - name: Release notes
         run: bash scripts/release/notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
-      - name: Draft, upload, verify, publish
-        run: |
-          set -euo pipefail
-          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$is_draft" == "false" ]]; then echo "$TAG is already published"; exit 0; fi
-            gh release upload "$TAG" dist/* --clobber
-          else
-            args=(--draft --verify-tag --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
-            [[ "$PRERELEASE" == "true" ]] && args+=(--prerelease)
-            gh release create "$TAG" "${args[@]}" dist/*
-          fi
-          gh attestation verify "dist/rb-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -R "$GH_REPO"
-          latest=--latest
-          [[ "$PRERELEASE" == "true" ]] && latest=--latest=false
-          gh release edit "$TAG" --draft=false "$latest"
+      # The script that stood here wasn't safe to run again: it finished drafts of other commits and could move
+      # "Latest" back. The one in use: .github/workflows/release.yml, job `release`. It makes a draft of its own
+      # and publishes that one by its id.
+      - name: Verify, draft, upload, publish
 
   attest-sbom:
     name: SBOM attestation (${{ matrix.target }})
@@ -978,6 +979,8 @@ jobs:
         id: index
         run: |
           set -euo pipefail
+          # Not safe to run again: the job `ghcr` in .github/workflows/release.yml keeps an X.Y.Z that is there, and
+          # moves X.Y and latest only forward.
           tags=(-t "$IMAGE:$VERSION")
           if [[ "$PRERELEASE" != "true" ]]; then tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest"); fi
           sources=()
@@ -1078,7 +1081,8 @@ if [[ -f CHANGELOG.md ]] && grep -q '^## \[Unreleased\]' CHANGELOG.md; then
   perl -0pi -e 's/^## \[Unreleased\]\n/## [Unreleased]\n\n## ['"$new"'] - '"$(date -u +%F)"'\n/m' CHANGELOG.md
 fi
 
-cargo c && cargo lint && cargo t
+cargo lint
+cargo t
 (cd desktop && cargo check --locked)
 
 git commit -qam "Release v$new"
@@ -1249,7 +1253,7 @@ echo "no ready receipt within 60 s" >&2; exit 1
 #!/usr/bin/env bash
 # notes.sh <tag>: release notes = CHANGELOG section (if any) + commits since the previous tag + install/verify.
 set -euo pipefail
-tag="$1" version="${1#v}" repo="${GITHUB_REPOSITORY:-kaeawc/rust-build}"
+tag="$1" version="${1#v}" repo="${GITHUB_REPOSITORY:-tinkworks/rust-build}"
 prev="$(git describe --tags --abbrev=0 --match 'v*' "${tag}^" 2>/dev/null || true)"
 url="https://github.com/${repo}/releases/download/${tag}"
 if [[ -f CHANGELOG.md ]]; then

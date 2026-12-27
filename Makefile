@@ -33,7 +33,7 @@ deny:             ## dependency policy: duplicates, banned crates, advisories, l
 	cargo deny check
 
 unsafe:           ## unsafe only in the boundary crates repo-rules.toml lists
-	scripts/check-unsafe.sh
+	"$$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe
 
 ci:               ## CI's commands, fastest first (coverage, integration, cross-target clippy stay in CI); `scripts/prepush.sh` alone runs only what your change affects
 	scripts/prepush.sh --all
@@ -83,9 +83,8 @@ types-check:      ## fail if web/src/api/gen is stale (generates into target/typ
 	diff -r target/types-check web/src/api/gen
 
 # strip:web end
-release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
-	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z" >&2; exit 2; }
-	scripts/release/release.sh $(VERSION)
+release:          ## release the newest green main commit (OVERRIDE="why" past the limits, REQUIRE=<sha> it must contain)
+	gh workflow run release.yml --ref main -f "override=$(OVERRIDE)" -f "require=$(REQUIRE)"
 
 # strip:desktop begin
 .PHONY: desktop desktop-test desktop-snap
@@ -103,16 +102,16 @@ dist:             ## smallest, fastest binary (thin LTO, 1 CGU)
 	cargo build --profile dist -p rb
 
 docker:           ## shipping image (thin LTO)
-	docker build -f ci/Dockerfile -t rust-build:latest .
+	docker build -f ci/Dockerfile --build-arg RB_COMMIT="$$(git rev-parse HEAD)" -t rust-build:latest .
 
 docker-dev:       ## quick local image (release profile, incremental)
-	docker build -f ci/Dockerfile --build-arg PROFILE=release -t rust-build:dev .
+	docker build -f ci/Dockerfile --build-arg PROFILE=release --build-arg RB_COMMIT="$$(git rev-parse HEAD)" -t rust-build:dev .
 
 tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
-	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/tools.sh binstall cargo-binstall)
-	cargo binstall -y --locked $$(scripts/ci/tools.sh binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
-	scripts/ci/actionlint.sh
-	@echo "shellcheck $$(scripts/ci/tools.sh version shellcheck): install it from its release or your package manager"
+	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/ci-setup.sh tools binstall cargo-binstall)
+	cargo binstall -y --locked $$(scripts/ci/ci-setup.sh tools binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
+	scripts/ci/ci-setup.sh tools install --dir "$$HOME/.local/bin" actionlint
+	@echo "shellcheck $$(scripts/ci/ci-setup.sh tools version shellcheck): install it from its release or your package manager"
 
 props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)
 	PBT_MAX_RUNS=$${PBT_MAX_RUNS:-50000} cargo test --workspace --lib -- props model

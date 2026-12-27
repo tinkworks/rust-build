@@ -8,7 +8,7 @@
 # nothing), strip.py --check (nothing of the components is left), the written rules
 # (repo-rules.toml), scripts/lint.sh with the tools that are installed, then cargo check, nextest,
 # cargo-deny, clippy and cargo doc, all --locked and with every feature, cargo shear when
-# installed, and scripts/ci/links.py when there is one.
+# installed. (The written rules include the Markdown links.)
 # --no-test stops before cargo and instead strips every component one at a time, in both orders,
 # to check that the edits compose. Those checks share nothing, so they run at the same time.
 # CARGO_TARGET_DIR, when set, is shared by the copies, so dependencies build once; the workspace
@@ -88,7 +88,6 @@ preset() {
       run env RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
       # Dependencies the strip left unused (CI's `static` job runs it too).
       if command -v cargo-shear >/dev/null; then run cargo shear; fi
-      if [[ -f scripts/ci/links.py ]]; then run python3 -I scripts/ci/links.py; fi
     fi
   )
 }

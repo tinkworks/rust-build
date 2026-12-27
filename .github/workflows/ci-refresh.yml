@@ -6,7 +6,10 @@
 # "My PR is red: is it me?".
 # The update is pushed with a token of the repository's App (GH_APP_ID, GH_APP_PRIVATE_KEY): a push
 # made with the workflow's own GITHUB_TOKEN starts no CI. Without the App, it comments only.
-# Manual run (Actions tab): picks the newest finished run on main, a dry run unless told otherwise.
+# The key belongs to the environment app-broker, which only main can use, so the job runs only there: after a
+# CI run, which GitHub starts on the default branch, or by hand from main. Create that environment before this
+# workflow first runs: GitHub silently creates a missing one without any policy (docs/template.md).
+# Manual run (Actions tab), from main: picks the newest finished run on main, a dry run unless told otherwise.
 name: ci-refresh
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] -- checks out main only, runs no PR code
@@ -29,9 +32,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   refresh:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment:
+      name: app-broker # the App's key
+      deployment: false # no deployment record; the branch rule holds
     permissions:
       contents: read
       actions: read
@@ -51,7 +57,7 @@ jobs:
       - name: Mint the App token
         id: app
         if: steps.app-set.outputs.set == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.GH_APP_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}

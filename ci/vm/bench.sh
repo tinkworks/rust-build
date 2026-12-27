@@ -31,7 +31,7 @@ cross() {
     scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
 }
 start=$(now)
-job static scripts/ci/together.sh fmt 'cargo fmt --all --check' unsafe scripts/check-unsafe.sh \
+job static scripts/ci/together.sh fmt 'cargo fmt --all --check' unsafe '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe' \
   lint 'scripts/lint.sh --require' deny 'cargo deny --locked check' shear 'cargo shear' &
 job lint lint &
 job cross cross &

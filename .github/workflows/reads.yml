@@ -49,7 +49,7 @@ jobs:
       # workflow saves none of its own.
       - id: setup
         continue-on-error: true
-        uses: kaeawc/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           deps-prefix: deps-${{ runner.os }}-${{ runner.arch }}-test-
@@ -63,11 +63,13 @@ jobs:
         uses: ./.github/actions/toolchain
       - id: tools
         shell: bash
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
-      - run: scripts/ci/apt-install.sh strace
+      - run: scripts/ci/ci-setup.sh apt strace
       - run: cargo nextest run --locked --cargo-profile ci --profile ci --no-run --cargo-quiet
       - run: cargo build --locked --profile ci -p rb-classify
       # A test that fails under the trace's slowdown is a warning here: the report still covers
@@ -88,5 +90,19 @@ jobs:
           status=0
           target/ci/rb-classify trace "$RUNNER_TEMP/strace.txt" > "$RUNNER_TEMP/report.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/report.txt"
+          # What the parser saw when it failed: the log's size, the lines it learns a test from and
+          # where the log ends (a truncated log ends early). Paths only, never contents.
+          if ((status)); then
+            echo "--- strace diagnostics ---"
+            df -h "$RUNNER_TEMP" || true
+            wc -lc "$RUNNER_TEMP/strace.txt" || true
+            echo "execve lines: $(grep -c ' execve(' "$RUNNER_TEMP/strace.txt" || true)"
+            echo "deps lines: $(grep -c '/deps/' "$RUNNER_TEMP/strace.txt" || true)"
+            grep -m3 ' execve(' "$RUNNER_TEMP/strace.txt" || true
+            echo "--exact lines: $(grep -c -- '--exact' "$RUNNER_TEMP/strace.txt" || true)"
+            grep -m2 -- '--exact' "$RUNNER_TEMP/strace.txt" || true
+            echo "execveat lines: $(grep -c 'execveat(' "$RUNNER_TEMP/strace.txt" || true)"
+            tail -n 3 "$RUNNER_TEMP/strace.txt" || true
+          fi
           { echo '### Run-time reads'; echo '```'; cat "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

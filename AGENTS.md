@@ -15,8 +15,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   control, with a reason.
 - User-visible changes add a fragment, `changelog.d/<slug>.<kind>.md` (kinds and format in
   `changelog.d/README.md`); never edit `CHANGELOG.md` directly. The `Changelog` check fails a PR
-  that changes shipped code without one, unless labeled `no-changelog`. `make release
-  VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
+  that changes shipped code without one, unless labeled `no-changelog`. `make release`
+  tags the newest green `main` commit, then a PR folds them in and raises the version.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits. Clippy checks it (`clippy.toml`).
 - Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the
@@ -34,10 +34,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   fake clock only); a bug they find gets a named regression test (docs/development.md).
   TLA+, loom, Kani: docs/verification.md.
 - Data-layer behavior is checked against the real server, not only the fake: write the test once
-  as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
-  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` job runs it on
-  every supported Postgres major. Passing on the fake but failing on Postgres is a bug; a check
-  skipped for a gap in the fake cites the issue filed for it.
+  as `*_on_test_backend`, opening its store through `test_database()` (the fake; with feature
+  `postgres`, pgmem or a throwaway Postgres database when `RB_TEST_DATABASE_URL` is set); CI's
+  `integration` job runs it on every supported Postgres major. Passing on the fake but failing on
+  Postgres is a bug; a skipped check cites its issue.
 - Doctests are disabled.
 - Tests leave nothing behind and read nothing from the host. Files go in an
   `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
@@ -112,24 +112,24 @@ cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
 scripts/cross-clippy.sh x86_64-pc-windows-msvc   # lint another target's cfg arms (also aarch64-apple-darwin)
-scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFETY lints
+make unsafe                  # unsafe only in listed boundary crates, with SAFETY lints
 scripts/ci/repo-rules.sh origin/main   # repo-rules.toml
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
-# Postgres/Valkey integration (`*_on_test_backend` use the fakes and the rest skip unless
-# RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA, RB_TEST_VALKEY_URL are set; CI's
-# `integration` job sets them, once per supported Postgres major):
+# Postgres/Valkey integration (`*_on_test_backend` run on pgmem with feature `postgres`, else the
+# fakes; the rest skip unless RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA,
+# RB_TEST_VALKEY_URL are set; CI's `integration` job sets them, per supported Postgres major):
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
-After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
+After any change: `cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
 
 ## Unsafe boundaries
 
 The only crates allowed to use `unsafe` are the `allow` entries of the rule `unsafe` in
 `repo-rules.toml`. Each must set the boundary lints (`// SAFETY:` on every block) and run its tests
-under Miri (`.github/workflows/miri.yml`). `scripts/check-unsafe.sh` checks the list and the lints.
+under Miri (`.github/workflows/miri.yml`). Rule `unsafe` checks the list and lints.
 Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boundaries.md`.
 
 ## Map
@@ -138,7 +138,7 @@ Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boun
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-attest` — pre-push attestations: tree key, signed statement, signer allowlist, verify; the `rb-attest` binary (docs/attest.md).
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
-- `crates/rb-classify` — CI change classifier (`changes.sh`'s rules, kept in step by a test), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
+- `crates/rb-classify` — CI change classifier (the path rules of `ci/paths.txt`, mirrored in `ci-verdict.toml`), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `crates/rb-db/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.

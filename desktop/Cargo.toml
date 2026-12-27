@@ -1,10 +1,10 @@
 [package]
 name = "rb-desktop"
 description = "Rune desktop control panel for rust-build: health, traffic, load tests, WebSocket ping, embedded server."
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.99"
-license = "MIT OR Apache-2.0"
+rust-version = "1.100"
+license = "FSL-1.1-ALv2"
 publish = false
 
 # A workspace of its own: Rune is a ~170 MB git dependency with a GPU stack. Keeping it out of the

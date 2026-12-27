@@ -1,81 +1,145 @@
-//! Which CI jobs a change to a path needs: the rules of `scripts/ci/changes.sh`, in Rust.
-//!
-//! `changes.sh` still runs as each CI job's first step (it needs no toolchain); a test runs both
-//! over every tracked file and fails when they disagree, so a rule changes in both places or in
-//! neither.
+//! Which CI jobs a change to a path needs, from the path rules in `ci/paths.txt` ([`Rules`]), as
+//! rb-classify's input sets and read audit see them; CI and scripts/prepush.sh read the same
+//! rules from `ci-verdict.toml`.
 
 use std::path::Path;
 
-/// One path pattern: the path itself, or every path that starts with it (a shell `prefix*`).
-#[derive(Clone, Copy, Debug)]
-enum Pat {
-    Exact(&'static str),
-    Prefix(&'static str),
+/// The path rules, from the repository root. Read at run time: a crate embeds only its own files.
+pub const PATHS_TXT: &str = "ci/paths.txt";
+
+/// Every check a rule may name (the header of `ci/paths.txt` says what each runs).
+pub const CHECKS: &[&str] = &["cargo", "deny", "desktop", "kani", "loom", "prepush", "release", "rust", "tla", "types", "unsafe", "web"];
+
+/// One line of `ci/paths.txt`: a pattern and the checks a path it matches needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub pattern: String,
+    pub needs: Vec<String>,
 }
 
-impl Pat {
-    fn matches(self, path: &str) -> bool {
-        match self {
-            Pat::Exact(p) => path == p,
-            Pat::Prefix(p) => path.starts_with(p),
+/// The rules of `ci/paths.txt`, in order: the first that matches a path decides its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rules {
+    pub rules: Vec<Rule>,
+    /// `rust` alone: what a path no rule matches needs.
+    default: Vec<String>,
+}
+
+impl Rules {
+    /// The rules of `text`: `#` starts a comment, a line's first word is its pattern and the rest
+    /// its checks, `-` meaning none.
+    pub fn parse(text: &str) -> Rules {
+        let rules = text
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split('#').next().unwrap_or("").split_whitespace();
+                let pattern = words.next()?.to_owned();
+                Some(Rule { pattern, needs: words.filter(|w| *w != "-").map(str::to_owned).collect() })
+            })
+            .collect();
+        Rules { rules, default: vec!["rust".to_owned()] }
+    }
+
+    /// The rules of the checkout at `root`.
+    pub fn load(root: &Path) -> Result<Rules, String> {
+        let path = root.join(PATHS_TXT);
+        std::fs::read_to_string(&path).map(|t| Rules::parse(&t)).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The checks a change to `path` needs: those of the first rule that matches it, or `rust`.
+    pub fn needs(&self, path: &str) -> &[String] {
+        self.rules.iter().find(|r| glob(&r.pattern, path)).map_or(self.default.as_slice(), |r| r.needs.as_slice())
+    }
+
+    fn has(&self, path: &str, check: &str) -> bool {
+        self.needs(path).iter().any(|c| c == check)
+    }
+
+    /// Whether a change to `path` can skip the Rust jobs a PR runs (lint, cross, test).
+    pub fn not_rust(&self, path: &str) -> bool {
+        !self.has(path, "rust")
+    }
+
+    /// Whether a change to `path` reruns the e2e release-script tests on a pull request.
+    pub fn release_tests(&self, path: &str) -> bool {
+        self.has(path, "release")
+    }
+
+    /// The formal checks a change to `path` reruns: those its rule names, then those its contents
+    /// call for ([`read_formal`]).
+    pub fn formal(&self, root: &Path, path: &str) -> Vec<Formal> {
+        let mut out = Vec::new();
+        if self.has(path, "tla") {
+            out.push(Formal::Tla);
+        }
+        if self.has(path, "loom") {
+            out.push(Formal::Loom);
+        }
+        if self.has(path, "kani") {
+            out.extend(kani_crates(root).into_iter().map(Formal::Kani));
+        }
+        out.extend(read_formal(root, path));
+        out
+    }
+
+    /// Classifies changed `paths` against the checkout at `root`. Empty paths are ignored.
+    pub fn classify<'a>(&self, root: &Path, paths: impl IntoIterator<Item = &'a str>) -> Outcome {
+        let mut out = Outcome::default();
+        for path in paths.into_iter().filter(|p| !p.is_empty()) {
+            out.rust |= !self.not_rust(path);
+            out.release |= self.release_tests(path);
+            for f in self.formal(root, path) {
+                match f {
+                    Formal::Tla => out.tla = true,
+                    Formal::Loom => out.loom = true,
+                    Formal::Kani(name) => {
+                        if !out.kani.contains(&name) {
+                            out.kani.push(name);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Classifies changed `paths` with the rules of the checkout at `root`.
+pub fn classify<'a>(root: &Path, paths: impl IntoIterator<Item = &'a str>) -> Result<Outcome, String> {
+    Ok(Rules::load(root)?.classify(root, paths))
+}
+
+/// The rules of this checkout, for tests.
+#[cfg(test)]
+pub(crate) fn checkout_rules() -> Rules {
+    // Run time, not `env!`: see docs/development.md, "Baked paths".
+    let dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    Rules::load(&Path::new(&dir).join("../..")).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Whether `pattern` matches all of `path`: `*` matches any run of characters, `/` included (a
+/// shell `case` pattern with no other wildcard).
+pub fn glob(pattern: &str, path: &str) -> bool {
+    let (p, s) = (pattern.as_bytes(), path.as_bytes());
+    let (mut pi, mut si) = (0, 0);
+    // The last `*` seen and the path index it was tried at, to backtrack to.
+    let mut star: Option<(usize, usize)> = None;
+    while si < s.len() {
+        if p.get(pi) == Some(&b'*') {
+            star = Some((pi, si));
+            pi += 1;
+        } else if p.get(pi) == Some(&s[si]) {
+            pi += 1;
+            si += 1;
+        } else if let Some((sp, ss)) = star {
+            pi = sp + 1;
+            si = ss + 1;
+            star = Some((sp, ss + 1));
+        } else {
+            return false;
         }
     }
-}
-
-/// Paths the Rust jobs always need, though a rule below would skip them: tests read them.
-const ALWAYS_RUST: &[&str] = &[
-    "AGENTS.md",          // e2e checks its size
-    "CONTRIBUTING.md",    // e2e checks its license sentence
-    "README.md",          // e2e checks its command and route tables
-    "docs/benchmarks.md", // e2e checks every measured row
-];
-
-/// Paths that can't affect the Rust jobs (lint, test, coverage, build). Workflows a Rust test
-/// reads (the `BUN_VERSION` pins) are not here: `rb-classify audit` finds such reads.
-const NOT_RUST: &[Pat] = &[
-    Pat::Prefix("docs/"),
-    Pat::Prefix(".claude/"),
-    Pat::Prefix(".github/ISSUE_TEMPLATE/"),
-    Pat::Prefix("changelog.d/"),
-    Pat::Prefix("web/"),                         // strip:web
-    Pat::Exact(".github/workflows/desktop.yml"), // strip:desktop
-    Pat::Exact(".github/workflows/miri.yml"),    // strip:boundary-example
-    Pat::Exact(".github/workflows/strip.yml"),
-    Pat::Exact(".github/workflows/ci-tick.yml"),
-    Pat::Exact(".github/workflows/app-broker.yml"),
-    Pat::Exact(".github/workflows/interaction-limits.yml"),
-    Pat::Exact(".github/dependabot.yml"),
-    Pat::Exact(".github/CODEOWNERS"),
-    Pat::Exact(".github/workflows/changelog.yml"),
-    Pat::Exact(".github/workflows/hosts.yml"),
-    Pat::Prefix("fuzz/"),                     // strip:fuzz
-    Pat::Exact(".github/workflows/fuzz.yml"), // strip:fuzz
-    Pat::Prefix(".bazel"),                    // strip:bazel
-    Pat::Exact("buildbuddy.yaml"),            // strip:bazel
-    Pat::Prefix("bazel/"),                    // strip:bazel
-    Pat::Prefix("scripts/template/"),
-    Pat::Exact(".github/workflows/template.yml"),
-    Pat::Prefix("scripts/repo/"),
-    Pat::Exact(".github/labels.tsv"),
-    Pat::Exact(".github/home-repository"),
-    Pat::Exact("_typos.toml"),
-    Pat::Exact(".shellcheckrc"),
-    Pat::Exact(".editorconfig"),
-];
-
-/// Whether a change to `path` can skip the Rust jobs. When unsure, a path is Rust. Every
-/// Cargo.toml is: e2e's license test reads them all, a separate workspace's too.
-#[expect(clippy::case_sensitive_file_extension_comparisons, reason = "changes.sh matches `*.md` case-sensitively; the port must agree")]
-pub fn not_rust(path: &str) -> bool {
-    if ALWAYS_RUST.contains(&path) || path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
-        return false;
-    }
-    if NOT_RUST.iter().any(|p| p.matches(path)) {
-        return true;
-    }
-    // Top-level documents and the .github ones; a crate's README is Rust (it may be its docs).
-    let doc = (path.starts_with(".github/") && path.ends_with(".md")) || path.starts_with("LICENSE") || path.ends_with(".md");
-    doc && (!path.contains('/') || path.starts_with(".github/"))
+    p[pi..].iter().all(|&c| c == b'*')
 }
 
 /// A formal check a path change reruns (docs/verification.md).
@@ -129,21 +193,11 @@ pub fn kani_crates(root: &Path) -> Vec<String> {
     out
 }
 
-/// The formal checks a change to `path` reruns. The checkout at `root` is read: a file with loom
-/// tests reruns loom, any source of a crate with Kani harnesses its Kani.
-#[expect(clippy::case_sensitive_file_extension_comparisons, reason = "changes.sh matches `*.rs` case-sensitively; the port must agree")]
-pub fn formal(root: &Path, path: &str) -> Vec<Formal> {
+/// The formal checks the checkout at `root` calls for when `path` changes:
+/// a file with loom tests reruns loom, any source of a crate with Kani harnesses its Kani.
+#[expect(clippy::case_sensitive_file_extension_comparisons, reason = "the path rules match `*.rs` case-sensitively")]
+pub fn read_formal(root: &Path, path: &str) -> Vec<Formal> {
     let mut out = Vec::new();
-    match path {
-        "scripts/verify.sh" | ".github/workflows/ci.yml" | "ci/tools.txt" => {
-            out.extend([Formal::Tla, Formal::Loom]);
-            out.extend(kani_crates(root).into_iter().map(Formal::Kani));
-        }
-        "ci/tools.sha256" => out.push(Formal::Tla),
-        p if p.starts_with("docs/verification/") => out.push(Formal::Tla),
-        "Cargo.toml" | "Cargo.lock" => out.push(Formal::Loom),
-        _ => {}
-    }
     if path.ends_with(".rs") && file_has(&root.join(path), "loom") {
         out.push(Formal::Loom);
     }
@@ -173,7 +227,7 @@ fn source_crate(path: &str) -> Option<&str> {
     (!name.is_empty() && after.starts_with("src/")).then_some(name)
 }
 
-/// What a set of changed paths needs, in the order and format `changes.sh` prints.
+/// What a set of changed paths needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub rust: bool,
@@ -181,38 +235,20 @@ pub struct Outcome {
     pub loom: bool,
     /// Crates whose Kani harnesses to run, in first-seen order.
     pub kani: Vec<String>,
+    /// The e2e release-script tests.
+    pub release: bool,
 }
 
 impl Outcome {
     /// Everything but Kani, which `kani` names.
     pub fn everything(kani: Vec<String>) -> Outcome {
-        Outcome { rust: true, tla: true, loom: true, kani }
+        Outcome { rust: true, tla: true, loom: true, kani, release: true }
     }
 
-    /// `rust=…`, `tla=…`, `loom=…`, `kani=…` lines, as `changes.sh` prints them.
+    /// `rust=…`, `tla=…`, `loom=…`, `kani=…`, `release=…` lines.
     pub fn render(&self) -> String {
-        format!("rust={}\ntla={}\nloom={}\nkani={}\n", self.rust, self.tla, self.loom, self.kani.join(" "))
+        format!("rust={}\ntla={}\nloom={}\nkani={}\nrelease={}\n", self.rust, self.tla, self.loom, self.kani.join(" "), self.release)
     }
-}
-
-/// Classifies changed `paths` against the checkout at `root`. Empty paths are ignored.
-pub fn classify<'a>(root: &Path, paths: impl IntoIterator<Item = &'a str>) -> Outcome {
-    let mut out = Outcome::default();
-    for path in paths.into_iter().filter(|p| !p.is_empty()) {
-        out.rust |= !not_rust(path);
-        for f in formal(root, path) {
-            match f {
-                Formal::Tla => out.tla = true,
-                Formal::Loom => out.loom = true,
-                Formal::Kani(name) => {
-                    if !out.kani.contains(&name) {
-                        out.kani.push(name);
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -225,31 +261,42 @@ mod tests {
         Path::new(&dir).join("../..")
     }
 
-    /// One `changes.sh` row: the expected `key=value` line, then the changed paths. The formal
+    /// The rules of this checkout.
+    fn rules() -> Vec<Rule> {
+        Rules::load(&root()).unwrap_or_else(|e| panic!("{e}")).rules
+    }
+
+    /// One path rule row: the expected `key=value` line, then the changed paths. The formal
     /// rows read the checkout: rb-core's quota.rs has loom tests.
     // rb-tunnel has Kani harnesses. strip:tunnel
     fn check(want: &str, paths: &[&str]) {
-        let got = classify(&root(), paths.iter().copied()).render();
+        let got = classify(&root(), paths.iter().copied()).unwrap_or_else(|e| panic!("{e}")).render();
         let key = want.split_once('=').expect("key=value").0;
         let line = got.lines().find(|l| l.starts_with(&format!("{key}="))).expect("a line per key");
         assert_eq!(line, want, "{paths:?}");
     }
 
     #[test]
-    fn the_rows_of_changes_test_sh() {
+    fn the_path_rule_rows() {
         check("rust=false", &["docs/ci.md"]);
-        check("rust=false", &["CHANGELOG.md", "LICENSE-MIT"]);
+        check("rust=false", &["CHANGELOG.md", "LICENSE-FSL.md"]);
         check("rust=true", &["CONTRIBUTING.md"]);
         check("rust=false", &["web/src/main.tsx"]); // strip:web
-        check("rust=true", &[".github/workflows/web.yml"]); // strip:web
-        check("rust=true", &[".github/workflows/audit.yml"]);
+        check("rust=false", &[".github/workflows/web.yml"]); // strip:web
+        check("rust=false", &[".github/workflows/audit.yml", ".github/workflows/new.yml"]);
+        check("rust=true", &[".github/workflows/release.yml"]);
+        check("rust=false", &["scripts/ci/vm.py", "scripts/ci/vm.test.sh", "ci/vm/provision.sh"]);
+        check("rust=false", &["scripts/prepush.sh", ".githooks/pre-push", "Makefile", "repo-rules.toml"]);
+        check("rust=true", &["scripts/ci/ci-setup.sh"]);
+        check("rust=true", &["scripts/release/version.sh"]);
+        check("rust=true", &["scripts/ci/vm.py", "crates/rb-core/src/lib.rs"]);
         check("rust=false", &[".github/ISSUE_TEMPLATE/bug.yml", ".github/pull_request_template.md"]);
         check("rust=false", &["fuzz/fuzz_targets/token_verify.rs", ".github/workflows/fuzz.yml"]); // strip:fuzz
         check("rust=true", &["fuzz/Cargo.toml"]); // strip:fuzz
         check("rust=true", &[".claude/skills/new-tool/files/Cargo.toml"]);
         check("rust=false", &[".github/workflows/hosts.yml", ".github/workflows/strip.yml", "changelog.d/x.fixed.md"]);
         check("rust=false", &["_typos.toml", ".shellcheckrc"]);
-        check("rust=false", &[".bazelrc", "bazel/crate.bzl", "buildbuddy.yaml", "docs/bazel.md"]); // strip:bazel
+        check("rust=false", &[".bazelrc", "bazel/crate.bzl", ".github/workflows/bazel.yml", "docs/bazel.md"]); // strip:bazel
         check("rust=false", &["scripts/template/init.py", "scripts/template/check.sh", ".github/workflows/template.yml"]);
         check("rust=false", &["scripts/repo/labels.sh", ".github/labels.tsv", ".github/home-repository"]);
         check("rust=true", &["ci/tools.txt"]);
@@ -261,7 +308,7 @@ mod tests {
         check("rust=true", &["rust-toolchain.toml"]);
         check("rust=true", &[".cargo/config.toml"]);
         check("rust=true", &[".github/workflows/ci.yml"]);
-        check("rust=true", &["scripts/ci/changes.sh"]);
+        check("rust=true", &["scripts/ci/verdict.sh"]);
         check("rust=true", &["desktop/src/main.rs"]); // strip:desktop
         check("rust=true", &["docs/ci.md", "crates/rb-core/src/lib.rs"]);
         check("rust=false", &[]);
@@ -280,6 +327,23 @@ mod tests {
         check("loom=false", &["crates/rb-boundary-example/Cargo.toml"]); // strip:boundary-example
         check("loom=true", &["crates/rb-core/Cargo.toml"]);
         check("kani=", &[]);
+        check("release=false", &["apps/rb/src/main.rs", "crates/rb-core/src/lib.rs"]);
+        check("release=false", &["docs/ci.md", "README.md"]);
+        check("release=true", &["scripts/release/plan.sh"]);
+        check("release=true", &["apps/rb/src/main.rs", "scripts/release/set-version.sh"]);
+        check("release=true", &[".github/workflows/release.yml"]);
+        check("release=false", &["changelog.d/x.fixed.md"]);
+        check("release=false", &["CHANGELOG.md"]);
+        check("release=true", &["Cargo.toml"]);
+        check("release=true", &["crates/rb-core/Cargo.toml"]);
+        check("release=true", &["Cargo.lock"]);
+        check("release=true", &["apps/rb/tests/e2e.rs"]);
+        check("release=true", &["crates/rb-testkit/src/lib.rs"]);
+        check("release=true", &[".github/workflows/ci.yml"]);
+        check("release=true", &["scripts/leak-check.sh"]);
+        check("release=true", &["scripts/ci/release-filter.sh"]);
+        check("release=true", &["ci/tools.txt"]);
+        check("release=false", &[]);
     }
 
     #[test]
@@ -289,7 +353,56 @@ mod tests {
         assert!(cfg_names(&format!("#[{CFG}all(test, not(loom)))]"), "loom"));
         assert!(!cfg_names(&format!("#[{CFG}kanine)]"), "kani"));
         assert!(!cfg_names("kani::any(); // no cfg", "kani"));
-        assert!(!cfg_names("loom cfg(test)", "loom"));
+        assert!(!cfg_names(&format!("loom {CFG}test)"), "loom"));
+    }
+
+    /// `contains` of `[check.loom]` in ci-verdict.toml, which has one entry per line.
+    fn loom_needles() -> Vec<String> {
+        let text = std::fs::read_to_string(root().join("ci-verdict.toml")).expect("ci-verdict.toml");
+        let (_, section) = text.split_once("\n[check.loom]\n").expect("a [check.loom] section");
+        let section = section.split_once("\n[check.").map_or(section, |(s, _)| s);
+        let (_, list) = section.split_once("\ncontains = [\n").expect("contains, one entry per line");
+        let (list, _) = list.split_once("\n]").expect("the end of contains");
+        list.lines()
+            .map(|l| {
+                let entry = l.trim().strip_prefix('"').and_then(|l| l.strip_suffix("\","));
+                entry.unwrap_or_else(|| panic!("not one quoted entry: {l}")).to_owned()
+            })
+            .collect()
+    }
+
+    /// CI asks ci-verdict, not this crate, whether to run loom on a pull request. A file that has
+    /// loom tests by the rules here and matches no entry there would skip them (#358).
+    #[test]
+    fn ci_verdict_finds_every_loom_file() {
+        const CFG: &str = concat!("cf", "g(");
+        let needles = loom_needles();
+        let found = |text: &str| needles.iter().any(|n| text.contains(n.as_str()));
+        for form in [
+            "loom)",
+            "all(loom, test))",
+            "all(test, loom))",
+            "all(test, not(loom)))",
+            "any(loom, test))",
+            "not(loom))",
+            "not(all(loom, test)))",
+        ] {
+            assert!(found(&format!("#[{CFG}{form}]")), "`contains` of [check.loom] in ci-verdict.toml misses {CFG}{form}");
+        }
+        assert!(!found(&format!("#[{CFG}test)]")), "an entry matches every test module");
+
+        let (root, rules) = (root(), checkout_rules());
+        let tracked = crate::git::tracked(&root).unwrap_or_else(|e| panic!("{e}"));
+        let loom: Vec<&String> = tracked.iter().filter(|p| !rules.not_rust(p) && read_formal(&root, p).contains(&Formal::Loom)).collect();
+        for known in ["crates/rb-core/Cargo.toml", "crates/rb-core/src/quota.rs"] {
+            assert!(loom.iter().any(|p| *p == known), "{known} has loom tests: {loom:?}");
+        }
+        let missed: Vec<&&String> =
+            loom.iter().filter(|p| !std::fs::read(root.join(p)).is_ok_and(|b| found(&String::from_utf8_lossy(&b)))).collect();
+        assert!(
+            missed.is_empty(),
+            "a change to these skips loom; add how they write the cfg to [check.loom] in ci-verdict.toml: {missed:?}"
+        );
     }
 
     #[test]
@@ -298,6 +411,58 @@ mod tests {
         assert_eq!(source_crate("apps/rb/src/cmd/x.rs"), Some("rb"));
         assert_eq!(source_crate("crates/rb-core/tests/x.rs"), None);
         assert_eq!(source_crate("tools/x/src/main.rs"), None);
+    }
+
+    #[test]
+    fn glob_star_matches_any_run_slashes_too() {
+        assert!(glob("docs/*", "docs/a/b.md"));
+        assert!(glob("*/Cargo.toml", "a/b/Cargo.toml"));
+        assert!(glob("crates/*/Cargo.toml", "crates/x/Cargo.toml"));
+        assert!(glob("*.md", "a/b.md"));
+        assert!(glob("LICENSE*", "LICENSE"));
+        assert!(glob("a**b", "ab"));
+        assert!(glob("Makefile", "Makefile"));
+        assert!(!glob("Makefile", "Makefile.in"));
+        assert!(!glob("*/Cargo.toml", "Cargo.toml"));
+        assert!(!glob("docs/*", "docs"));
+        assert!(!glob("*.rs", "a.rs.bak"));
+        assert!(!glob("", "a"));
+    }
+
+    #[test]
+    fn parse_reads_patterns_checks_and_comments() {
+        let rules = Rules::parse("# header\n\na/*   rust  cargo # a note\nb -  # none\n  c\tdeny\n");
+        let want = [("a/*", vec!["rust", "cargo"]), ("b", vec![]), ("c", vec!["deny"])]
+            .map(|(pattern, needs)| Rule { pattern: pattern.to_owned(), needs: needs.into_iter().map(str::to_owned).collect() });
+        assert_eq!(rules.rules, want);
+        assert_eq!(rules.needs("a/b"), ["rust", "cargo"]);
+        assert_eq!(rules.needs("b"), [] as [String; 0]);
+        assert_eq!(rules.needs("d"), ["rust"], "no rule: rust");
+    }
+
+    /// A misspelled check would make a path need nothing; a `?` or `[` would mean one thing to bash
+    /// and another here.
+    #[test]
+    fn every_rule_names_known_checks_and_only_star_wildcards() {
+        let rules = rules();
+        assert_ne!(rules, []);
+        for rule in &rules {
+            for check in &rule.needs {
+                assert!(CHECKS.contains(&check.as_str()), "{}: unknown check {check:?} (known: {CHECKS:?})", rule.pattern);
+            }
+            assert!(!rule.pattern.contains(['?', '[', ']', '\\', '{', '#']), "{}: only `*` is a wildcard", rule.pattern);
+        }
+    }
+
+    /// A rule an earlier one already decides is dead: put the narrower pattern above the wider one.
+    #[test]
+    fn no_rule_is_shadowed_by_an_earlier_one() {
+        let rules = rules();
+        for (i, rule) in rules.iter().enumerate() {
+            let example = rule.pattern.replace('*', "x");
+            let first = rules.iter().position(|r| glob(&r.pattern, &example));
+            assert_eq!(first, Some(i), "{} is decided by an earlier rule ({example})", rule.pattern);
+        }
     }
 
     mod props {
@@ -322,12 +487,13 @@ mod tests {
                 "scripts/template/",
             ]);
             let path = gens::vec(part, 0..=4).map(|parts: Vec<&str>| parts.concat());
+            let rules = Rules::load(&super::root()).unwrap_or_else(|e| panic!("{e}"));
             property(gens::vec(path, 0..=5), |_cx, paths: Vec<String>| {
                 let root = Path::new("/nonexistent");
-                let all = classify(root, paths.iter().map(String::as_str));
-                let any = paths.iter().any(|p| !p.is_empty() && !not_rust(p));
+                let all = rules.classify(root, paths.iter().map(String::as_str));
+                let any = paths.iter().any(|p| !p.is_empty() && !rules.not_rust(p));
                 prop_assert_eq!(all.rust, any);
-                let reversed = classify(root, paths.iter().rev().map(String::as_str));
+                let reversed = rules.classify(root, paths.iter().rev().map(String::as_str));
                 prop_assert_eq!(reversed.rust, all.rust);
             })
             .check();

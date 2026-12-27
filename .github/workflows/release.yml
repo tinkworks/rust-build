@@ -1,48 +1,48 @@
 name: Release
 
-# Merging a release PR (scripts/release/release.sh X.Y.Z) to main, or pushing a vX.Y.Z[-pre] tag
-# (scripts/release/bump.sh), builds, smoke-tests and publishes: a GitHub release with
-# attestations, a multi-arch GHCR image, and the Homebrew formula (stable versions only). The
-# `verify` job decides the mode (release-plan, through scripts/release/plan.sh): release, skip (a
-# main push that didn't move the version to an untagged one, or a PR that doesn't move it, isn't the
-# release PR and doesn't edit the release build) or dry-run. workflow_dispatch, the release PR itself
-# (branch release/*), a PR that raises the version and PRs that edit the release machinery run the
-# same build + package + smoke pipeline as a dry run: nothing is pushed, attested or published, and
-# the artifacts are kept for 14 days. Merge the release PR once its dry run passes: a broken target
-# then fails before the tag, not after.
-# The tag is made last, when the draft release is published, so it only exists for a published
-# release. Every publishing step is safe to rerun: "Re-run failed jobs" finishes a broken release.
+# A release is dispatched from main (Actions > Release > Run workflow, or `make release`), and only then. It
+# tags C, the newest main commit whose own post-merge runs are all green (ci/release-evidence.txt), as it is:
+# main may be red at its tip. It builds and smoke-tests everything first, then tags C and publishes a GitHub
+# release with attestations, a multi-arch GHCR image, the Homebrew formula (stable versions only) and the crates,
+# and opens a pull request that moves main to the next version. README "Releases" says what each failure means.
+#
+# One release at a time: the lock is the branch release-in-progress, on a commit that names its run. Every job
+# after `pick`, except the two for Homebrew, checks that this run still holds it. A failure before the tag deletes
+# the lock. After the tag it stays, and the next dispatch finishes that release first. It goes once main carries a
+# version above the released one. The steps are in scripts/release/green.sh; release-plan makes the decisions.
+#
+# A pull request that touches the release machinery runs the same build, package and smoke jobs as a dry run: no
+# lock, no tag, nothing pushed, attested or published, and the artifacts are kept for 14 days.
+# Every publishing step is safe to rerun: "Re-run failed jobs" finishes a broken release.
+# A rerun that builds again gets other checksums; once the release is published, its files count.
 # Design: docs/research/release-pipeline.md.
 #
-# One-time setup before the first release (see README "Releases"):
-#   - environment `release` (Settings → Environments), deployment rules: branch `main`, tags `v*`
-#   - secret HOMEBREW_TAP_TOKEN in that environment (fine-grained PAT, Contents: read/write on
-#     kaeawc/homebrew-tap). GHCR and attestations use GITHUB_TOKEN.
-#   - optional repo variables: HOMEBREW_TAP=false (skip the tap)
-#     and RELEASE_DESKTOP=false (skip desktop) # strip:desktop
-#   - crates.io (only once a crate opts in, see README "Releases → crates.io"): environment
-#     `crates-io`, and a trusted publisher per crate: this repo, `release.yml`, `crates-io`.
-#   scripts/release/setup-github.sh makes both environments; scripts/release/first-publish.sh
-#   does the first crates.io publish. The verify job checks both (scripts/release/preflight.sh).
+# One-time setup before the first release: README "Releases". The App's key (GH_APP_ID, GH_APP_PRIVATE_KEY)
+# belongs to the environment app-broker, which only main can use; only `app`, `tag` and `bump` name it.
+# HOMEBREW_TAP_TOKEN is in the environment `release`. crates.io has no stored token.
+# Repository variables: HOMEBREW_TAP=false (skip the tap), RELEASE_MAX_COMMITS (10) and RELEASE_MAX_HOURS (24),
+#   and RELEASE_DESKTOP=false (skip desktop) # strip:desktop
 on:
-  push:
-    branches: [main]
-    paths: [Cargo.toml]
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      override:
+        description: "Why releasing a commit further behind main's tip than the limits is fine (empty: refuse)"
+        type: string
+      require:
+        description: "Full SHA of a commit the release must contain, such as a security fix"
+        type: string
   pull_request:
     paths:
-      - "Cargo.toml"
       - ".github/workflows/release.yml"
+      - "ci/release-evidence.txt"
       - "scripts/release/**"
       - "ci/Dockerfile"
       - ".dockerignore"
 
 concurrency:
-  # Main pushes group by commit: a queued run is replaced by a newer one in its group, and a
-  # pending release must not be replaced by the next (skip) push to main.
-  group: release-${{ github.ref_type == 'branch' && github.event_name == 'push' && github.sha || github.ref }}
-  # Never cancel a release; a newer PR push supersedes its dry run.
+  # The lock keeps releases apart, not a queue: a second dispatch starts at once and is refused. A newer push to
+  # a pull request supersedes its dry run.
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -54,7 +54,10 @@ env:
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
   RUST_BACKTRACE: short
-  IMAGE: ghcr.io/kaeawc/rust-build
+  IMAGE: ghcr.io/tinkworks/rust-build
+  # The Homebrew formula's description. If the tap lists it too (a README that its check compares),
+  # change it there first.
+  FORMULA_DESC: HTTP/1.1+2 server, client, load generator and TLS tunnel (rb)
   # strip:web begin
   # Bump together with web/package.json "packageManager".
   BUN_VERSION: 1.4.5
@@ -63,13 +66,97 @@ env:
 # No Actions caches anywhere in this workflow: release builds start from scratch with --locked.
 
 jobs:
-  verify:
+  # Before the lock: the run is from main, and the App can do what the tag and the bump need. GitHub refuses this
+  # job on any other ref, since the environment allows only main.
+  app:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    environment:
+      name: app-broker
+      deployment: false
+    permissions: {}
+    steps:
+      - name: From main, with the App
+        env:
+          APP_ID: ${{ secrets.GH_APP_ID }}
+          APP_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::dispatch Release from main, not $GITHUB_REF"
+            exit 1
+          fi
+          if [[ -z "$APP_ID" || -z "$APP_KEY" ]]; then
+            echo "::error::GH_APP_ID and GH_APP_PRIVATE_KEY are not set in the environment app-broker (README \"Releases\"). Nothing was locked."
+            exit 1
+          fi
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+  # Picks C, takes the lock, and checks C's version again under it.
+  pick:
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # the lock
+      actions: write # main's runs, and re-running a finished release that still holds the lock
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      c: ${{ steps.pick.outputs.c }}
+      tip: ${{ steps.pick.outputs.tip }}
+      lock: ${{ steps.lock.outputs.lock || steps.pick.outputs.lock }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main's history, which C and its version are read from
+          persist-credentials: false
+      - id: pick
+        env:
+          OVERRIDE: ${{ inputs.override }}
+          REQUIRE: ${{ inputs.require }}
+          MAX_COMMITS: ${{ vars.RELEASE_MAX_COMMITS || '10' }}
+          MAX_HOURS: ${{ vars.RELEASE_MAX_HOURS || '24' }}
+        run: bash scripts/release/green.sh pick
+      - id: lock
+        if: steps.pick.outputs.lock == ''
+        env:
+          C: ${{ steps.pick.outputs.c }}
+        run: bash scripts/release/green.sh lock
+      - name: Check under the lock
+        env:
+          C: ${{ steps.pick.outputs.c }}
+          VERSION: ${{ steps.pick.outputs.version }}
+          RESUMED: ${{ steps.pick.outputs.lock }}
+        run: bash scripts/release/green.sh check
+      - name: Unlock
+        if: (failure() || cancelled()) && (steps.lock.outputs.lock || steps.pick.outputs.lock)
+        env:
+          LOCK: ${{ steps.lock.outputs.lock || steps.pick.outputs.lock }}
+        run: |
+          git fetch -q origin main && git checkout -q --detach FETCH_HEAD
+          bash scripts/release/green.sh unlock failure
+
+  # What the run does, for the jobs after it. A pull request's run skips `app` and `pick`; every job from here on
+  # says when it runs, because GitHub skips a job without a status check in its `if` once an earlier one was skipped.
+  verify:
+    needs: pick
+    if: ${{ !cancelled() && (needs.pick.result == 'success' || github.event_name == 'pull_request') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
-      actions: read # gh run list: CI status of the tagged commit
+      actions: read # the environments, for `release-plan preflight`
     outputs:
+      lock: ${{ needs.pick.outputs.lock }}
+      tip: ${{ needs.pick.outputs.tip }}
       mode: ${{ steps.v.outputs.mode }}
       version: ${{ steps.v.outputs.version }}
       label: ${{ steps.v.outputs.label }}
@@ -80,19 +167,23 @@ jobs:
       prerelease: ${{ steps.v.outputs.prerelease }}
       retention: ${{ steps.v.outputs.retention }}
       license: ${{ steps.license.outputs.spdx }}
+      cyclonedx: ${{ steps.cyclonedx.outputs.list }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          ref: ${{ needs.pick.outputs.c }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.pick.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.pick.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - name: Resolve and validate version
         id: v
         env:
           EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          BEFORE: ${{ github.event.before }}
-          HEAD_REF: ${{ github.head_ref }}
+          VERSION: ${{ needs.pick.outputs.version }}
         run: |
           set -euo pipefail
           bash scripts/release/plan.sh | tee -a "$GITHUB_OUTPUT"
@@ -100,48 +191,31 @@ jobs:
       # The SPDX expression for the image labels, from Cargo.toml (the one place it's chosen).
       - name: License
         id: license
-        run: echo "spdx=$(bash scripts/release/license.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          spdx=$("$plan" license)
+          echo "spdx=$spdx" >> "$GITHUB_OUTPUT"
+      # The build matrix has a Windows leg, which ci-setup has no binary for: the pinned version is read here.
+      - name: Pinned cargo-cyclonedx
+        id: cyclonedx
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-cyclonedx)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       # One-time setup (crates on crates.io, environments), before anything builds: an error for a
-      # release, a warning on a dry run (the release PR), so it shows before the merge.
+      # release, a warning on a dry run, so it shows before the merge.
       - name: Release setup
-        if: steps.v.outputs.mode != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
           LEVEL: ${{ steps.v.outputs.publish == 'true' && 'error' || 'warning' }}
-        run: bash scripts/release/preflight.sh "$LEVEL"
-      - name: Released commit is on main
-        if: steps.v.outputs.publish == 'true'
         run: |
-          set -euo pipefail
-          git fetch --no-tags origin main
-          git merge-base --is-ancestor HEAD FETCH_HEAD || {
-            echo "::error::$(git rev-parse HEAD) is not on main"; exit 1; }
-      - name: CI passed on the tagged commit
-        if: steps.v.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.v.outputs.sha }}
-        run: |
-          set -euo pipefail
-          # The release starts with its commit (a merged release PR, or git push --atomic origin
-          # main vX.Y.Z), so CI may still be running: wait up to 20 minutes for it.
-          for _ in $(seq 1 60); do
-            result=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" \
-              --json status,conclusion \
-              --jq '[.[] | select(.status == "completed")] | .[0].conclusion // "pending"')
-            case "$result" in
-              success) echo "CI green on $SHA"; exit 0 ;;
-              pending) sleep 20 ;;
-              *) echo "::error::CI on $SHA concluded '$result'; re-run CI for that commit, then this job"; exit 1 ;;
-            esac
-          done
-          echo "::error::CI did not finish on $SHA within 20 minutes"; exit 1
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" preflight "$LEVEL"
 
   # strip:web begin
   # The web UI, built once and embedded by every rb build (--features full includes web).
   web:
     needs: verify
-    if: needs.verify.outputs.mode != 'skip'
+    if: ${{ !cancelled() && !failure() && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -150,7 +224,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - name: Install bun
         run: npm install --global "bun@${BUN_VERSION}" && bun --version
       - run: bun install --frozen-lockfile
@@ -169,6 +250,7 @@ jobs:
     needs:
       - verify
       - web # strip:web
+    if: ${{ !cancelled() && !failure() && needs.verify.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -191,7 +273,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       # strip:web begin
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -202,7 +291,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install musl-tools
         if: matrix.musl
-        run: scripts/ci/apt-install.sh musl-tools
+        run: scripts/ci/ci-setup.sh apt musl-tools
       - name: Build
         env:
           # ring's C/asm for musl targets.
@@ -217,13 +306,10 @@ jobs:
       - name: unzip for install-action
         if: runner.os == 'Windows'
         run: command -v unzip || choco install unzip --no-progress -y
-      - id: tools
-        shell: bash
-        # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-cyclonedx)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: ${{ steps.tools.outputs.list }}
+          # Pinned in ci/tools.txt (one version for CI and `make tools`), read by `verify`.
+          tool: ${{ needs.verify.outputs.cyclonedx }}
       - name: SBOM (CycloneDX, this target's dependency graph)
         run: |
           set -euo pipefail
@@ -243,7 +329,7 @@ jobs:
   build-desktop:
     name: build desktop (${{ matrix.target }})
     needs: verify
-    if: needs.verify.outputs.mode != 'skip' && vars.RELEASE_DESKTOP != 'false'
+    if: ${{ !cancelled() && !failure() && needs.verify.result == 'success' && vars.RELEASE_DESKTOP != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
@@ -265,12 +351,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add "$TARGET"
       - name: Install Rune's Linux build deps
         if: runner.os == 'Linux'
-        run: scripts/ci/apt-install.sh libxkbcommon-dev libwayland-dev
+        run: scripts/ci/ci-setup.sh apt libxkbcommon-dev libwayland-dev
       # --locked here (unlike desktop.yml): a stale desktop/Cargo.lock must fail the release.
       - name: Build
         working-directory: desktop
@@ -292,20 +385,28 @@ jobs:
       - build-cli
       # build-desktop may be skipped (RELEASE_DESKTOP=false); a skipped need must not skip this. # strip:desktop
       - build-desktop # strip:desktop
-    if: ${{ !cancelled() && !failure() && needs.verify.outputs.mode != 'skip' }}
+    if: ${{ !cancelled() && !failure() && needs.verify.result == 'success' && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       LABEL: ${{ needs.verify.outputs.label }}
       VERSION: ${{ needs.verify.outputs.version }}
-      REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
           sparse-checkout: |
+            ci
+            scripts/ci
             scripts/release
             apps/rb
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cli-*
@@ -328,16 +429,20 @@ jobs:
       # `cargo binstall rb` reads apps/rb/Cargo.toml's templates: every target's URL and binary
       # path must name an archive and a file this run built.
       - name: cargo binstall metadata matches the archives
-        run: bash scripts/release/check-binstall.sh dist "$LABEL"
-      # The formula is rendered on every run, so a template or checksum mistake shows up in dry runs.
-      - name: Homebrew formula renders
-        env:
-          RENDER_ONLY: "1"
-          TAG: v${{ needs.verify.outputs.version }}
         run: |
-          bash scripts/release/update-brew-formula.sh
-          ruby -c rust-build.rb
-          cat rust-build.rb >> "$GITHUB_STEP_SUMMARY"
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" binstall --manifest apps/rb/Cargo.toml --bin rb --dist dist --label "$LABEL"
+      # The formula is rendered on every run, so a missing archive or a wrong checksum shows up in dry runs.
+      # In lower case, as Homebrew looks a formula up; release-plan makes the class from that name.
+      - name: Homebrew formula renders
+        run: |
+          set -euo pipefail
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          "$plan" brew --tag "v$VERSION" --label "$LABEL" --repo "$repo" --sums dist \
+            --binary rb --desc "$FORMULA_DESC" --out formula.rb
+          ruby -c formula.rb
+          cat formula.rb >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
@@ -369,24 +474,32 @@ jobs:
       TARGET: ${{ matrix.target }}
       LABEL: ${{ needs.verify.outputs.label }}
       VERSION: ${{ needs.verify.outputs.version }}
+      SHA: ${{ needs.verify.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
           sparse-checkout: scripts/release
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
       - name: Smoke (host)
         if: ${{ !matrix.alpine }}
-        run: bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET"
+        run: bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET" "$SHA"
       - name: Smoke (Alpine, proves the musl binary is static)
         if: matrix.alpine
         run: |
-          docker run --rm -v "$PWD:/w" -w /w -e LABEL -e VERSION -e TARGET \
+          docker run --rm -v "$PWD:/w" -w /w -e LABEL -e VERSION -e TARGET -e SHA \
             alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
-            sh -c 'apk add --no-cache bash >/dev/null && bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET"'
+            sh -c 'apk add --no-cache bash >/dev/null && bash scripts/release/smoke-cli.sh dist "$LABEL" "$VERSION" "$TARGET" "$SHA"'
 
   # strip:desktop begin
   smoke-desktop:
@@ -410,17 +523,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
           sparse-checkout: |
+            ci
             scripts/release
             scripts/ci
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
       - name: Install a display and software Vulkan
         if: runner.os == 'Linux'
-        run: scripts/ci/apt-install.sh xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
+        run: scripts/ci/ci-setup.sh apt xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
       - name: Launch and wait for Rune's ready receipt
         env:
           TARGET: ${{ matrix.target }}
@@ -432,7 +553,7 @@ jobs:
   docker:
     name: image (${{ matrix.arch }})
     needs: verify
-    if: needs.verify.outputs.mode != 'skip'
+    if: ${{ !cancelled() && !failure() && needs.verify.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -453,7 +574,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       # docker-container driver: needed for attestations and push-by-digest.
       - name: Set up buildx
         run: docker buildx create --name rb --driver docker-container --bootstrap --use
@@ -469,6 +597,7 @@ jobs:
         run: |
           set -euo pipefail
           args=(--file ci/Dockerfile --platform "$PLATFORM"
+            --build-arg "RB_COMMIT=${SHA}"
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
             --label "org.opencontainers.image.revision=${SHA}"
             --label "org.opencontainers.image.version=${VERSION}"
@@ -492,7 +621,7 @@ jobs:
         run: |
           set -euo pipefail
           got=$(docker run --rm --entrypoint /rb "$REF" --version)
-          [[ "$got" == "rb $VERSION" ]] || { echo "::error::image reports '$got'"; exit 1; }
+          [[ "$got" == "rb $VERSION (${SHA:0:12})" ]] || { echo "::error::image reports '$got'"; exit 1; }
           user=$(docker image inspect "$REF" --format '{{.Config.User}}')
           [[ -n "$user" && "$user" != "root" && "$user" != "0" ]] || { echo "::error::image runs as root"; exit 1; }
           cid=$(docker run -d -p 127.0.0.1:18080:8080 "$REF")
@@ -513,7 +642,8 @@ jobs:
           name: digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          overwrite: true # by a rerun of this job
+          retention-days: 30 # as long as a job can be rerun
 
   # crates.io, opt-in: every publishable crate (no `publish = false`) is packaged and built from
   # its .crate, the way users get it, on every run including dry runs. With none, a no-op.
@@ -521,7 +651,7 @@ jobs:
     needs:
       - verify
       - web # strip:web
-    if: needs.verify.outputs.mode != 'skip'
+    if: ${{ !cancelled() && !failure() && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -529,10 +659,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       # strip:web begin
       # rb-web packages the UI from its own dist/ (crates/rb-web/build.rs); gitignored, so the tree
-      # stays clean for publish.sh.
+      # stays clean for publishing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
@@ -543,17 +680,19 @@ jobs:
         id: list
         run: |
           set -euo pipefail
-          crates=$(bash scripts/release/publish.sh list)
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          crates=$("$plan" publish list)
           echo "${crates:-none}"
           if [[ -n "$crates" ]]; then publishable=true; else publishable=false; fi
           echo "publishable=$publishable" >> "$GITHUB_OUTPUT"
       - name: Package
-        run: bash scripts/release/publish.sh package
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" publish package
 
-  # Draft → upload → attest → verify → publish. Re-runs are idempotent: an existing draft gets
-  # `upload --clobber`, an already-published release is left alone (GitHub releases are immutable).
-  # A draft has no tag: publishing it creates vX.Y.Z at the released commit (a pushed tag is kept).
-  release:
+  # Everything is built and smoke-tested: C gets its tag, annotated `release: run <run id>`, with the App's token,
+  # which the tag ruleset allows. From here on a failure keeps the lock.
+  tag:
     needs:
       - verify
       - checksums
@@ -561,9 +700,56 @@ jobs:
       - smoke-desktop # strip:desktop
       - docker
       - crates
-    if: ${{ !cancelled() && !failure() && needs.verify.outputs.publish == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.verify.outputs.publish == 'true' && !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled') && needs.checksums.result == 'success' &&
+      needs.smoke-cli.result == 'success' && needs.docker.result == 'success' && needs.crates.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: app-broker # the App's key
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          C: ${{ needs.verify.outputs.sha }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: bash scripts/release/green.sh tag
+
+  # Attest → verify → draft → upload → publish. Re-runs are idempotent: a run publishes only a draft it made
+  # itself, an already-published release is left alone, and its files take the place of
+  # the ones just built. `published-dist` is what people download: the jobs after this one take
+  # checksums from it, never from `release-dist`.
+  # An attestation names the commit the run started from (main's tip), not C, which the tag and the image name.
+  # Only one run releases a version, so $GITHUB_SHA is the same on every rerun.
+  release:
+    needs: [verify, tag]
+    if: ${{ !cancelled() && needs.tag.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # One run at a time looks at the releases and publishes. Of several that wait, GitHub keeps the last and
+    # cancels the others: rerun those.
+    concurrency:
+      group: release-publish
     environment: release
     permissions:
       contents: write
@@ -580,35 +766,120 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
+      # An archive built twice isn't the same byte for byte (tar keeps the time), so what this run built can
+      # differ from what is published. Only files that this workflow built in a run
+      # from the same commit get further.
+      # Not `gh release view`: gh 2.105 and later also say "release not found" when GitHub fails to answer.
+      - name: Take the published files if there are any
+        id: published
+        run: |
+          set -euo pipefail
+          is_draft=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft' 2>"$RUNNER_TEMP/view") || {
+            echo "::error::can't tell whether $TAG is published: $(tr '\n' ' ' <"$RUNNER_TEMP/view")"; exit 1; }
+          if [[ "$is_draft" != *false* ]]; then echo "$TAG isn't published yet"; exit 0; fi
+          tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          [[ "$tagged" == "$SHA" ]] || { echo "::error::$TAG is published on $tagged, not on the released commit $SHA"; exit 1; }
+          # Not `gh release download`: with a draft of the same tag left over, it can take the draft's files.
+          mkdir published
+          assets=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | "\(.id) \(.name)"')
+          while read -r id file; do
+            gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$id" </dev/null >"published/$file"
+          done <<<"$assets"
+          (cd published && sha256sum --check --strict --quiet SHA256SUMS) || {
+            echo "::error::the published files of $TAG don't match their own SHA256SUMS"; exit 1; }
+          if cmp -s dist/SHA256SUMS published/SHA256SUMS; then
+            echo "$TAG is already published, with the files built here"
+          else
+            echo "::warning::$TAG is already published, with other files than this run built: the published ones stay and are used from here on"
+            diff dist/SHA256SUMS published/SHA256SUMS || true
+          fi
+          rm -rf dist
+          mkdir dist
+          # The last line may lack its newline. A file that isn't listed stays behind.
+          while read -r _ file || [[ -n "$file" ]]; do
+            gh attestation verify "published/$file" -R "$GH_REPO" --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" </dev/null >/dev/null || {
+              echo "::error::can't confirm that release.yml built the published $file in a run from $GITHUB_SHA"; exit 1; }
+            mv "published/$file" dist/
+          done <published/SHA256SUMS
+          mv published/SHA256SUMS dist/
+          echo "already=true" >> "$GITHUB_OUTPUT"
       - name: Build provenance for every released file
+        if: steps.published.outputs.already != 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
       - name: Release notes
-        run: bash scripts/release/notes.sh "$TAG" "$SHA" > "$RUNNER_TEMP/notes.md"
-      - name: Draft, upload, verify, publish
+        if: steps.published.outputs.already != 'true'
+        env:
+          TIP: ${{ needs.verify.outputs.tip }}
+          OVERRIDE: ${{ inputs.override }}
+        run: |
+          # C's fragments become this version's section here, and on main with the bump.
+          bash scripts/release/green.sh fold "$VERSION" "$SHA"
+          bash scripts/release/notes.sh "$TAG" "$SHA" > "$RUNNER_TEMP/notes.md"
+      # A draft that is there already is never used: its files can be another commit's. The new one is published by its
+      # id. Not by `gh release create` without --draft: if it can't read the answer, it deletes what it published.
+      - name: Verify, draft, upload, publish
+        if: steps.published.outputs.already != 'true'
         run: |
           set -euo pipefail
-          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$is_draft" == "false" ]]; then echo "$TAG is already published"; exit 0; fi
-            gh release upload "$TAG" dist/* --clobber
-          else
-            args=(--draft --target "$SHA" --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
-            [[ "$PRERELEASE" == "true" ]] && args+=(--prerelease)
-            gh release create "$TAG" "${args[@]}" dist/*
-          fi
           gh attestation verify "dist/rb-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -R "$GH_REPO"
-          latest=--latest
-          [[ "$PRERELEASE" == "true" ]] && latest=--latest=false
-          gh release edit "$TAG" --draft=false "$latest"
-          tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
-          [[ "$tagged" == "$SHA" ]] || { echo "::error::$TAG points at $tagged, not the released commit $SHA"; exit 1; }
+          # Every release: its tag, and `draft`, `pre` or `stable`. No answer stops the step.
+          releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | "\(.tag_name) \(if .draft then "draft" elif .prerelease then "pre" else "stable" end)"')
+          if grep -qxF -e "$TAG pre" -e "$TAG stable" <<<"$releases"; then
+            echo "::error::$TAG was published while this job ran: rerun the job"; exit 1
+          fi
+          on_commit() {
+            local tagged
+            tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+            [[ "$tagged" == "$SHA" ]] || { echo "::error::$TAG points at $tagged, not the released commit $SHA"; exit 1; }
+          }
+          tag=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[] | select(.ref == "refs/tags/" + env.TAG) | .ref')
+          [[ -n "$tag" ]] || { echo "::error::there is no tag $TAG: the job tag makes it"; exit 1; }
+          on_commit
+          args=(--draft --verify-tag --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
+          # "Latest" on GitHub moves only forward, as the image tags do.
+          newest=$({ sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+) stable$/\1/p' <<<"$releases"; echo "$VERSION"; } | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+            latest=false
+          elif [[ "$newest" == "$VERSION" ]]; then
+            latest=true
+          else
+            latest=false
+          fi
+          url=$(gh release create "$TAG" "${args[@]}" dist/*)
+          id=$(URL=$url gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.html_url == env.URL) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::can't find the new draft $url: rerun the job"; exit 1; }
+          # With the tag: gh's `release edit` says that a call without it takes the tag off.
+          gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f "tag_name=$TAG" -f "make_latest=$latest" --jq '"published: " + .html_url'
+          on_commit
+          if grep -qxF "$TAG draft" <<<"$releases"; then
+            echo "::warning::there is still a draft of $TAG, from a run that was stopped or by hand: it wasn't used, delete it"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published-dist
+          path: dist/
+          if-no-files-found: error
+          overwrite: true # by a rerun of this job
+          retention-days: ${{ fromJSON(needs.verify.outputs.retention) }}
 
   attest-sbom:
     name: SBOM attestation (${{ matrix.target }})
@@ -633,21 +904,37 @@ jobs:
           - { target: x86_64-apple-darwin, ext: tar.gz }
           - { target: x86_64-pc-windows-msvc, ext: zip }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-dist
+          name: published-dist
           path: dist
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/rb-${{ needs.verify.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
           sbom-path: dist/rb-${{ needs.verify.outputs.version }}-${{ matrix.target }}.cdx.json
 
-  # Tags the per-arch digests as one index only after the GitHub release exists.
+  # Tags the per-arch digests as one index only after the GitHub release exists. An image built twice has two
+  # digests, so an `X.Y.Z` that is there stays: it has to be this run's, or attested by this workflow for this
+  # commit. `latest` and `X.Y` move only forward: to this version if no newer stable one (of X.Y) is published.
   ghcr:
     needs: [verify, release]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One run at a time looks for a newer version and moves the tags, as in `release`.
+    concurrency:
+      group: release-image-tags
     environment: release
     permissions:
       contents: read
@@ -662,6 +949,17 @@ jobs:
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
       SPDX_LICENSE: ${{ needs.verify.outputs.license }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digest-*
@@ -672,8 +970,82 @@ jobs:
         id: index
         run: |
           set -euo pipefail
-          tags=(-t "$IMAGE:$VERSION")
-          if [[ "$PRERELEASE" != "true" ]]; then tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest"); fi
+          # manifest TAG-OR-DIGEST FILE: that manifest of the image, and the HTTP status on stdout. Asked of the
+          # registry itself: buildx has only its wording to tell "not there" from "no answer". It lists every type:
+          # GHCR also answers 404 for a manifest of a type that isn't asked for.
+          path=${IMAGE#ghcr.io/}
+          bearer=$(curl -fsS --retry 3 --max-time 30 -u "$GITHUB_ACTOR:$GH_TOKEN" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:$path:pull" | jq -er .token)
+          echo "::add-mask::$bearer"
+          types=application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json
+          types+=,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json
+          manifest() {
+            curl -sS --retry 3 --max-time 30 -o "$2" -w '%{http_code}' -H "Authorization: Bearer $bearer" \
+              -H "Accept: $types" "https://ghcr.io/v2/$path/manifests/$1"
+          }
+          index="$RUNNER_TEMP/index.json"
+          kept="" attest=true
+          status=$(manifest "$VERSION" "$index")
+          if [[ "$status" == 200 ]]; then
+            kept="sha256:$(sha256sum "$index" | cut -d' ' -f1)"
+            from=$(jq -r '.annotations["org.opencontainers.image.revision"] // "an unknown commit"' "$index")
+            [[ "$from" == "$SHA" ]] || {
+              echo "::error::the image $VERSION is there already, from $from, not from the released commit $SHA: nothing is tagged"; exit 1; }
+            # An index lists what the per-arch ones do. The same list: this run made it, and may have stopped before attesting it.
+            : >"$RUNNER_TEMP/built"
+            for f in digests/*; do
+              [[ -e "$f" ]] || continue
+              status=$(manifest "$(cat "$f")" "$RUNNER_TEMP/part.json")
+              [[ "$status" == 200 ]] || { echo "::error::can't read the image this run built (HTTP $status): nothing is tagged, rerun this job"; exit 1; }
+              jq -r '.manifests[].digest' "$RUNNER_TEMP/part.json" >>"$RUNNER_TEMP/built"
+            done
+            sort -u -o "$RUNNER_TEMP/built" "$RUNNER_TEMP/built"
+            jq -r '.manifests[]?.digest' "$index" | sort -u >"$RUNNER_TEMP/there"
+            if [[ -s "$RUNNER_TEMP/built" ]] && cmp -s "$RUNNER_TEMP/built" "$RUNNER_TEMP/there"; then
+              echo "the image $VERSION is there already, as this run built it"
+            else
+              gh attestation verify "oci://$IMAGE@$kept" -R "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null || {
+                echo "::error::the image $VERSION is there already ($kept), and can't be shown to come from release.yml and a run from $GITHUB_SHA: nothing is tagged. If it was never attested, delete that version of the package; then rerun this job"; exit 1; }
+              attest=false
+              echo "::warning::the image $VERSION is there already ($kept): it stays, and the one this run built isn't used"
+            fi
+          elif [[ "$status" != 404 ]]; then
+            echo "::error::can't tell whether the image $VERSION is there (HTTP $status): nothing is tagged, rerun this job"; exit 1
+          fi
+          tags=()
+          if [[ -z "$kept" ]]; then tags+=(-t "$IMAGE:$VERSION"); fi
+          if [[ "$PRERELEASE" != "true" ]]; then
+            published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' 2>"$RUNNER_TEMP/err") || {
+              echo "::error::can't tell which version is the newest, so nothing is tagged: $(tr '\n' ' ' <"$RUNNER_TEMP/err")"; exit 1; }
+            stable=$(sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$published" | sort -t. -k1,1n -k2,2n -k3,3n)
+            grep -qxF "$VERSION" <<<"$stable" || {
+              echo "::error::v$VERSION isn't among the published stable releases, so nothing is tagged: rerun this job"; exit 1; }
+            minor=${VERSION%.*}
+            newest=$(tail -n 1 <<<"$stable")
+            newest_minor=$(grep "^${minor//./\\.}\." <<<"$stable" | tail -n 1)
+            if [[ "$newest_minor" == "$VERSION" ]]; then
+              tags+=(-t "$IMAGE:$minor")
+            else
+              echo "::warning::$newest_minor is published: the image tag $minor isn't moved to $VERSION"
+            fi
+            if [[ "$newest" == "$VERSION" ]]; then
+              tags+=(-t "$IMAGE:latest")
+            else
+              echo "::warning::$newest is published: the image tag latest isn't moved to $VERSION"
+            fi
+          fi
+          if [[ -n "$kept" ]]; then
+            # From one index and without annotations, this copies the index as it is, so the digest stays.
+            if ((${#tags[@]})); then docker buildx imagetools create "${tags[@]}" "$IMAGE@$kept"; fi
+            printf 'digest=%s\nattest=%s\n' "$kept" "$attest" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for arch in amd64 arm64; do
+            [[ -s "digests/$arch" ]] || {
+              echo "::error::the digest of the $arch image is missing, so nothing is tagged: rerun the job image ($arch)"; exit 1; }
+          done
           sources=()
           for f in digests/*; do sources+=("$IMAGE@$(cat "$f")"); done
           docker buildx imagetools create "${tags[@]}" \
@@ -684,8 +1056,9 @@ jobs:
             --annotation "index:org.opencontainers.image.licenses=${SPDX_LICENSE}" \
             "${sources[@]}"
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\nattest=%s\n' "$digest" "$attest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: steps.index.outputs.attest == 'true'
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.index.outputs.digest }}
@@ -693,28 +1066,124 @@ jobs:
           create-storage-record: false # storage records are org-only; this repo is user-owned
       - run: gh attestation verify "oci://$IMAGE:$VERSION" -R "$GITHUB_REPOSITORY"
 
-  homebrew:
+  # The release doesn't depend on the two Homebrew jobs: when one fails the run is green all the same, so the next
+  # dispatch doesn't take the release for a failed one. They don't ask for the lock: a rerun after it is gone is fine.
+  # Renders the formula and runs the tap's own check on it. No environment, so no token: whatever the
+  # tap's check does or leaves behind stays on this runner.
+  formula:
     needs: [verify, release]
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.verify.outputs.prerelease != 'true' && vars.HOMEBREW_TAP != 'false' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      # What `homebrew` goes by: with continue-on-error, this job's result is success even when it fails.
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            ci
+            scripts/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: published-dist
+          path: dist
+      - name: Render the formula
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          name=${repo#*/}
+          mkdir formula
+          "$plan" brew --tag "$TAG" --repo "$repo" --sums dist \
+            --binary rb --desc "$FORMULA_DESC" --out "formula/$name.rb"
+      # Before anything of the tap's runs, so `homebrew` pushes the formula as it was rendered here.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-formula
+          path: formula/
+          if-no-files-found: error
+          overwrite: true # by a rerun of this job
+      - name: The tap's check
+        id: check
+        run: |
+          set -euo pipefail
+          repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          name=${repo#*/}
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone -q https://github.com/tinkworks/homebrew-tap.git "$tap"
+          mkdir -p "$tap/Formula"
+          cp "formula/$name.rb" "$tap/Formula/$name.rb"
+          # A tap can have a check of its own, as tinkworks' has.
+          if [[ -f "$tap/scripts/check.sh" ]]; then
+            bash "$tap/scripts/check.sh" names
+          else
+            echo "::notice::the tap has no scripts/check.sh, so nothing there checked the formula"
+          fi
+          echo "ready=true" >>"$GITHUB_OUTPUT"
+
+  # Pushes that formula. This job has the token and runs nothing of the tap's: only git, on a clone of its own.
+  # Files in the tap can still steer git-lfs, which GitHub's runners set up for git: .gitattributes makes it add a
+  # pre-push hook, .lfsconfig names the host that hook logs in to. So no hooks, and only github.com gets the token.
+  homebrew:
+    needs: [verify, formula]
+    if: ${{ !cancelled() && needs.formula.outputs.ready == 'true' }}
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-dist
-          path: dist
-      - name: Update kaeawc/homebrew-tap
+          name: homebrew-formula
+          path: formula
+      # git asks the helper for the token, so it is in no argument and no file.
+      - name: Push the formula
         env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ needs.verify.outputs.tag }}
-          REPO: ${{ github.repository }}
-          REQUIRE_TOKEN: "1"
-        run: bash scripts/release/update-brew-formula.sh
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::HOMEBREW_TAP_TOKEN is not set in the release environment"; exit 1; }
+          repo=$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")
+          name=${repo#*/}
+          new="$PWD/formula/$name.rb"
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone -q https://github.com/tinkworks/homebrew-tap.git "$tap"
+          cd "$tap"
+          # An older release that is run again leaves a newer formula alone. The version is in the archives' URLs.
+          if [[ -e "Formula/$name.rb" ]]; then
+            has=$(sed -n 's|^ *url ".*/releases/download/v\([^/]*\)/.*|\1|p' "Formula/$name.rb" | sort -u)
+            stable='^[0-9]+\.[0-9]+\.[0-9]+$'
+            [[ "$has" =~ $stable && "${TAG#v}" =~ $stable ]] || {
+              echo "::error::can't tell whether $TAG is older than the tap's Formula/$name.rb, whose URLs have the version '${has//$'\n'/ }'"
+              exit 1
+            }
+            newest=$(printf '%s\n' "$has" "${TAG#v}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+            if [[ "$newest" != "${TAG#v}" ]]; then
+              echo "::warning::the tap has $name $has, newer than $TAG: nothing pushed"
+              exit 0
+            fi
+          fi
+          mkdir -p Formula
+          cp "$new" "Formula/$name.rb"
+          git add "Formula/$name.rb"
+          if git diff --cached --quiet; then echo "formula unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "$name $TAG"
+          # shellcheck disable=SC2016 # the helper's shell expands it
+          helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          git -c core.hooksPath=/dev/null -c credential.helper= -c credential.https://github.com.helper="$helper" \
+            push -q origin HEAD || {
+            echo "::error::couldn't push to tinkworks/homebrew-tap: HOMEBREW_TAP_TOKEN has to be allowed to write there; if its main moved in between, rerun this job"
+            exit 1
+          }
 
   # Trusted publishing: the job's OIDC token is exchanged for a crates.io token that lives 30
   # minutes and is revoked at the end, so no registry secret is stored. Resumable: crates already
@@ -737,10 +1206,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
       # strip:web begin
       # rb-web packages the UI from its own dist/ (crates/rb-web/build.rs); gitignored, so the tree
-      # stays clean for publish.sh.
+      # stays clean for publishing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
@@ -750,17 +1226,22 @@ jobs:
       - id: tools
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        run: |
+          list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Against each crate's last release; a crate's first release has no baseline and is skipped.
       - name: No accidental breaking change
-        run: bash scripts/release/publish.sh semver
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" publish semver
       - name: Publish
         run: |
           set -euo pipefail
-          pending=$(bash scripts/release/publish.sh pending)
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          pending=$("$plan" publish pending)
           if [[ -z "$pending" ]]; then echo "nothing to publish: every crate is on the index"; exit 0; fi
           echo "$pending"
           ua="rust-build-release (github.com/${GITHUB_REPOSITORY})"
@@ -779,4 +1260,80 @@ jobs:
               echo "::warning::could not revoke the crates.io token; it expires on its own within 30 minutes"
           }
           trap revoke EXIT
-          CARGO_REGISTRY_TOKEN="$token" bash scripts/release/publish.sh publish
+          CARGO_REGISTRY_TOKEN="$token" "$plan" publish publish
+
+  # The pull request that moves main past the release, written on main's tip as it is now (a rerun writes it again
+  # on the new tip): the next version, and the released changelog fragments under their heading. It is opened with
+  # the App's token, so its checks run; ci.yml's `scope` judges only its own diff, so a red main can't hold it.
+  bump:
+    needs: [verify, release, attest-sbom, ghcr, crates-io]
+    if: >-
+      ${{ !cancelled() && needs.release.result == 'success' && needs.attest-sbom.result == 'success' &&
+      needs.ghcr.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.crates-io.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: app-broker # the App's key
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0 # the tags, and what each released
+          persist-credentials: false
+      - name: Hold the lock
+        if: needs.verify.outputs.lock != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh held
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Bump pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          C: ${{ needs.verify.outputs.sha }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          LOCK: ${{ needs.verify.outputs.lock }}
+        run: bash scripts/release/green.sh bump
+
+  # A failed or cancelled job: this run's lock goes, unless its tag exists (the next dispatch finishes that
+  # release). A dead runner gets no cleanup: the next dispatch finds the finished run's lock.
+  unlock:
+    needs:
+      - pick
+      - verify
+      - web # strip:web
+      - build-cli
+      - build-desktop # strip:desktop
+      - checksums
+      - smoke-cli
+      - smoke-desktop # strip:desktop
+      - docker
+      - crates
+      - tag
+      - release
+      - attest-sbom
+      - ghcr
+      - crates-io
+      - bump
+    if: always() && needs.pick.outputs.lock != '' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK: ${{ needs.pick.outputs.lock }}
+        run: bash scripts/release/green.sh unlock failure

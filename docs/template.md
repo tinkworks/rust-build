@@ -12,31 +12,33 @@ of the steps below: it runs these scripts, then cuts the result down to one crat
 "Use this template" on GitHub, or:
 
 ```bash
-gh repo create you/acme-tools --private --template kaeawc/rust-build --clone
+gh repo create you/acme-tools --private --template tinkworks/rust-build --clone
 ```
 
 ## 2. Rename
 
 ```bash
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual --dry-run
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license fsl --dry-run
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license fsl
 ```
 
 - `--name` is the crate prefix: `rb-core` → `acme-core`, `rb_core::` → `acme_core::`, `RB_*`
   environment variables → `ACME_*`, the `rb_` metric names → `acme_`.
-- `--bin` is the CLI and its package (`rb serve` → `acme serve`, `apps/rb` → `apps/acme`); it
-  defaults to `--name`.
-- `--repo` replaces `kaeawc/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
+- `--bin` is the CLI, its package and its release archives (`rb serve` → `acme serve`, `apps/rb` →
+  `apps/acme`, `rb-1.2.3-<target>.tar.gz` → `acme-1.2.3-<target>.tar.gz`); it defaults to `--name`.
+- `--repo` replaces `tinkworks/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).
 - `--license` is the project's license, decided now: changing it after outside contributions needs
-  every contributor's consent. `dual` (`MIT OR Apache-2.0`, the template's) is the Rust
-  ecosystem's usual choice and what a project publishing crates usually wants: Apache-2.0 adds a
-  patent grant, MIT keeps GPLv2 compatibility. `mit` or `apache` sets that one license in every
-  manifest, removes the other `LICENSE-*` file and each crate's link to it, and rewrites the
-  README's License section and CONTRIBUTING's line. The release's image labels and Homebrew
-  formula read it from `Cargo.toml` (`scripts/release/license.sh`); an e2e test fails if any of
-  these disagree. Left out, the license stays as it is.
+  every contributor's consent. The template is `fsl` (`FSL-1.1-ALv2`, the Functional Source
+  License: source-available, no competing service for two years, then Apache-2.0); left out, a
+  generated project keeps it, with `LICENSE-FSL.md` and the copyright line
+  `Copyright 2026 Jason Pearson`, so edit that line if the project has another licensor. `dual`
+  (`MIT OR Apache-2.0`), `mit` or `apache` need their `LICENSE-*` files added first; each sets that
+  license in every manifest, removes the other `LICENSE-*` files and each crate's link to them, and
+  rewrites the README's License section and CONTRIBUTING's line. The release reads it from
+  `Cargo.toml` for the image labels (`release-plan license`) and the Homebrew formula
+  (`release-plan brew`); an e2e test fails if the files disagree.
 
 It refuses a dirty tree, so `git diff` shows exactly what it did, and it records where the project
 came from in `.template.toml` (step 7). It rewrites every tracked text
@@ -48,7 +50,7 @@ an error). A second run changes nothing. Links to other repositories it can't kn
 Then check and commit:
 
 ```bash
-cargo c && cargo lint && cargo t
+cargo lint && cargo t
 git add -A && git commit -m "Rename from the template"
 ```
 
@@ -62,15 +64,19 @@ stripped yet: delete `crates/rb-jobs` or `crates/rb-db` by hand if you must, and
 what still refers to them.
 
 `app-broker.yml` and `ci-tick.yml` only work with the waaagh GitHub App (secrets `GH_APP_ID`,
-`GH_APP_PRIVATE_KEY`); delete both unless you install it.
+`GH_APP_PRIVATE_KEY`); delete both unless you install it. If you do, first add an environment called
+`app-broker` that only the branch `main` can use, without reviewers or custom protection rules, and put the two
+secrets there: `app-broker.yml` and `ci-refresh.yml` read them in it. GitHub silently creates a missing
+environment, without any rule, when a workflow that names it first runs.
 
 ## 4. Delete the template's own files
 
-- `scripts/template/check.sh` and `.github/workflows/template.yml`: they check the template
-  itself and fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
+- `scripts/template/check.sh`, `scripts/template/check-brew.sh`, `scripts/template/check-rerun.sh` with
+  `scripts/template/fake-gh.sh`, and `.github/workflows/template.yml`: they check the template itself, and all
+  but `check-rerun.sh` fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
   `.template.toml` and this file: they bring in later template changes (step 7).
-- `.claude/skills/new-tool/` and `scripts/template/new-tool-check.sh`: they make new tools from the
-  template itself.
+- `.claude/skills/new-tool/`, `scripts/template/new-tool-check.sh`, `scripts/template/check-tool-release.sh` and
+  `scripts/template/check-tool-tap.sh`: they make new tools from the template itself, and check them.
 - `.claude/skills/dogfood/`: the template's own improvement loop.
 - `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
   `changelog.d/` (keep its `README.md`).
@@ -80,6 +86,19 @@ what still refers to them.
   or drop those sentences with them (`cargo t` checks that the README's row links resolve).
 - The README: replace the introduction and "Mapping from golang-build".
 
+Then fit `ignore` in the root `Cargo.toml` (`[workspace.metadata.one-unit]`) to what is left: the files
+outside every crate that `one-unit affected` may skip. `update.sh` brings it to a project made before it
+was there.
+
+- Drop the entries you don't have: one-unit answers 125 ("can't tell") to every change while one is missing.
+- Add your own, but no file a test reads. Below an ignored directory, name such a file in
+  `[package.metadata.one-unit] reads` of the crate whose test reads it; so too `README.md` or
+  `AGENTS.md`, which then run that crate's tests in place of a 125. `cargo t -p <name>-classify` fails when an
+  entry is missing or hides a read it knows of (from the sources and `ci/runtime-reads.txt`). A project
+  made before that check copies `crates/rb-classify/src/ignore.rs` too: `update.sh` doesn't carry it.
+- A change to ignored files alone is still 125: there is no crate to check. Run nothing then, as
+  `scripts/prepush.sh --quick` does. [How many merges get an answer](benchmarks.md#what-a-changed-crates-check-can-answer).
+
 ## 5. Repository settings
 
 The README's "Repository security" section lists what the template's own repository has on. On
@@ -88,8 +107,8 @@ the new one:
 - **Branch rules** for `main`: require the `ci` check, squash merges only, no deletion or force
   push. Tag rules: tags immutable.
 - **Actions:** allow GitHub-owned actions plus `Swatinem/rust-cache`,
-  `taiki-e/install-action` and `kaeawc/ci-setup` (the workflows pin them by SHA); workflow token read-only; require
-  approval for outside contributors' runs.
+  `taiki-e/install-action`, `tinkworks/ci-setup` and `tinkworks/ci-verdict` (the workflows pin them
+  by SHA); workflow token read-only; require approval for outside contributors' runs.
 - **Security:** secret scanning with push protection, Dependabot alerts and security updates,
   private vulnerability reporting.
 - **Interaction limit** (collaborators only): `interaction-limits.yml` renews it monthly with an
@@ -100,9 +119,17 @@ the new one:
 
 ## 6. Releases
 
-The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`
-and `crates-io` environments, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
-variable), and the first crates.io publish if a crate opts in. Then `make release VERSION=X.Y.Z`.
+The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`,
+`crates-io` and `app-broker` environments, a GitHub App and its key, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
+variable), and the first crates.io publish if a crate opts in. For the tap, set `FORMULA_DESC` in
+`release.yml`: it is the formula's description, and `init.py` leaves the template's there. The
+formula is named after the repository, in lower case; on Linux it installs the musl build. If the tap
+has a `scripts/check.sh`, the release runs it with `names` in a job without the token, and pushes
+nothing if it fails; tinkworks' tap wants a row with the same description in its README first, and
+refuses a formula whose binary has another name than the repository. The tap has to be public: the
+release clones it without a token. An older release that is run again leaves a newer formula in the
+tap alone, with a warning.
+Then `make release`.
 
 ## 7. Updating from the template
 
@@ -125,7 +152,9 @@ same rules as `init.py` (the template's own files in `scripts/template/` keep it
 `init.py` left them); `git apply --reject` applies what fits and leaves a `.rej` file for each
 hunk where your copy has moved on (a 3-way `-3` can't work: the patch's blob ids are the
 template's, its text is renamed). Take what
-fits, skip the rest, and `--mark` either way so the next list starts after it.
+fits, skip the rest, and `--mark` either way so the next list starts after it. In a project with
+`app-broker.yml`, `--patch` refuses changes that name the environment `app-broker` until it exists for
+`main` only (step 3); it asks with `gh`. An `update.sh` from before that check doesn't: look first.
 
 ## Transferring the repository
 
@@ -143,6 +172,6 @@ identity checks compare the name exactly, so they turn off without failing. Repl
 - `.template.toml`'s `repo`.
 
 Outside the tree: crates.io trusted publishers name the repository, so re-add them under the new
-name (`scripts/release/first-publish.sh` prints the values); redo the environments and secrets if
+name (`release-plan init first-publish` prints the values); redo the environments and secrets if
 the repository was recreated rather than moved (step 5, step 6).
 

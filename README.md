@@ -41,12 +41,12 @@ Each release attaches a prebuilt `rb` for Linux (glibc and static musl, x86_64 a
 downloads the one for your machine instead of compiling:
 
 ```bash
-cargo binstall --git https://github.com/kaeawc/rust-build rb   # reads the metadata from this repo
+cargo binstall --git https://github.com/tinkworks/rust-build rb   # reads the metadata from this repo
 cargo binstall rb                                               # once `rb` is on crates.io
 ```
 
 The `[package.metadata.binstall]` block in `apps/rb/Cargo.toml` points at the release archives,
-and every release run checks it against them (`scripts/release/check-binstall.sh`). No release has
+and every release run checks it against them (`release-plan binstall`). No release has
 been published yet, so these commands work from the first release on. Until then, build from
 source with `cargo install --path apps/rb`.
 
@@ -164,11 +164,12 @@ cargo run -p rb --features full -- serve --migrate      # apply pending migratio
 - `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
   golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
   migrate the same database.
-- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default; with
-  `RB_TEST_DATABASE_URL` set each gets a throwaway database (`rb_test_<pid>_<n>`, dropped
-  `WITH (FORCE)` when it ends; the role needs `CREATEDB`). The other integration tests run when
-  `RB_TEST_DATABASE_URL`, `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are
-  set, and skip otherwise:
+- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default, on an embedded
+  [pgmem](https://github.com/tinkworks/pgmem) Postgres server with `--features postgres` (no
+  Docker needed), and with `RB_TEST_DATABASE_URL` set each gets a throwaway database on that
+  server instead (`rb_test_<pid>_<n>`, dropped `WITH (FORCE)` when it ends; the role needs
+  `CREATEDB`). The other integration tests run when `RB_TEST_DATABASE_URL`,
+  `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
   `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'`.
 
 ### Background jobs
@@ -236,7 +237,11 @@ and the unsafe-boundary check, then `cargo shear`, clippy (default and `--all-fe
 tests, plus `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed. Tests also run for
 the files they read, such as this one. It prints a `start` line before each step and its wall time
 after, stops at the first failure with that step's output and a `rerun:` command, and ends with the
-slowest steps. `--quick` keeps fmt, clippy and tests; `--plan` lists the steps without running them.
+slowest steps. `--quick` keeps fmt, clippy and tests, and runs `one-unit affected` first: clippy for
+the changed crates and their users, tests for the changed crates. Clippy and tests of the whole
+workspace run only when it can't tell. When the release-script tests are left out, it leaves them out
+too and runs the tests under nextest with CI's profile; otherwise it runs them under `cargo test`, so
+a leaked or hung test is not caught as nextest would. `--plan` lists the steps without running them.
 <!-- strip:web begin -->
 It adds the ts-rs drift check when a DTO crate changed, and `make web-test` for `web/`.
 <!-- strip:web end -->
@@ -291,7 +296,7 @@ CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, script
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
-cache entry saved only from `main` ([ci-setup](https://github.com/kaeawc/ci-setup) in the jobs a PR runs,
+cache entry saved only from `main` ([ci-setup](https://github.com/tinkworks/ci-setup) in the jobs a PR runs,
 [rust-cache](https://github.com/Swatinem/rust-cache) in the others), `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
 `features`, `integration`, `coverage` and `build` don't run on PRs. A PR's superseded runs are
@@ -320,36 +325,48 @@ Not ported (yet): the web SPA.
 
 ## Releases
 
-A release is a reviewed PR. Each user-visible change lands with its own fragment in
-[`changelog.d/`](changelog.d/README.md) (the `Changelog` check asks for one); then:
+A release is started by hand and tags a commit that is already on `main`, as it is. `main` always
+carries the next version, and may be red at its tip. Each user-visible change lands with its own
+fragment in [`changelog.d/`](changelog.d/README.md) (the `Changelog` check asks for one); then:
 
 ```bash
-make release VERSION=0.2.0        # scripts/release/release.sh: opens the "Release v0.2.0" PR
+make release        # or Actions → Release → Run workflow, on main
 ```
 
-`release.sh` refuses a dirty tree, an existing tag or nothing to release. It branches
-`release/v0.2.0` from `origin/main`, sets both versions and the internal pins, refreshes the
-lockfiles without upgrading anything, folds the fragments and any `[Unreleased]` entries into
-`## [0.2.0] - date` of [CHANGELOG.md](CHANGELOG.md) (deleting the fragments), and opens the PR with
-that section as its body. Merging it runs `.github/workflows/release.yml`.
-The design is in `docs/research/release-pipeline.md`.
+Merging or tagging something never releases it. The steps are in `scripts/release/green.sh`;
+[release-plan](https://github.com/tinkworks/release-plan) (version pinned in `ci/tools.txt`) makes the decisions.
 
-- **What runs:** in the `verify` job, [release-plan](https://github.com/kaeawc/release-plan) picks a
-  mode (`scripts/release/plan.sh`, version pinned in `ci/tools.txt`). A push to `main` that raised `workspace.package.version` to a version with no tag is a **release**; any other
-  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR, any other PR
-  that raises the version and PRs touching the release machinery are a **dry run**; other PRs that
-  touch `Cargo.toml` skip. A version that went down to one with no tag, versions that
-  don't agree, or a fact it can't read, fails the job. A pushed `vX.Y.Z` tag is still a release, for the manual path
-  (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
-- **The tag comes last:** the release is a draft until everything is uploaded, attested and
-  verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.
-- **Safe to rerun:** if a run dies partway, "Re-run failed jobs" finishes it. An existing draft
-  gets `gh release upload --clobber`, a published release is left alone, the image index is
-  re-tagged, the tap commit is skipped when the formula is unchanged, and crates already on
-  crates.io are skipped.
-- **Gates:** `desktop/Cargo.toml` must match `workspace.package.version`, the commit must be on
-  `main`, and the CI workflow must have passed on that SHA (it waits up to 20 minutes). A `-`
-  suffix (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.
+- **It picks C** (job `pick`), the newest `main` commit whose own post-merge runs are all green: the
+  workflows that `ci/release-evidence.txt` names. Only runs of the push count, at exactly that commit, by
+  their latest attempt; where CI's was cancelled, the [hourly sample](docs/ci.md#the-hourly-sample) of that commit does. A run started by hand, a cancelled one and a later commit's green run are no evidence. A
+  workflow with a path filter counts by its run at the last commit that touched its paths. If the tip's runs
+  are still going it waits, up to 45 minutes. A C more than 10 commits or 24 hours behind the tip is refused,
+  unless `OVERRIDE="reason"` says why (the variables `RELEASE_MAX_COMMITS` and `RELEASE_MAX_HOURS` change the
+  limits). `REQUIRE=<full sha>` refuses a C without that commit, such as a security fix. The notes list
+  the merges after C that are left out.
+- **One release at a time:** the branch `release-in-progress`, on a commit that names the run, is the lock.
+  Creating it fails while it exists. Every later job checks that its run still holds it.
+- **Then it builds, tags and publishes:** the tag comes after every build and smoke test, on C, annotated
+  `release: run <id>`. Tags never move. `rb --version` names the commit too (`rb 0.1.1 (7e4d46d5c1d8)`), since
+  other builds of `main` can carry the same version; a debug build prints the version alone. A `-` suffix in
+  the version (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.
+- **The bump pull request** (`release-bump`) moves `main` to the next patch version (after `0.2.0-rc.1`, to `0.2.0-rc.2`), and
+  folds the fragments C had into [CHANGELOG.md](CHANGELOG.md); newer ones stay. Merge it: the next release
+  starts only after that. CI checks only that it changes nothing else (`scripts/release/scope.sh`), so a red
+  `main` can't hold it. A pull request that breaks something callers rely on raises the version itself
+  (`scripts/release/set-version.sh 0.2.0 && cargo update --workspace --offline`), and the bump keeps it.
+- **Safe to rerun:** if a run dies partway, "Re-run failed jobs" finishes it. A run publishes only a draft it
+  made itself and warns of one that is left over, a published release is left alone, an image tag `X.Y.Z` that
+  is there stays on its image (`latest` and `X.Y` move only forward), the tap commit is skipped when the formula is unchanged,
+  and crates already on crates.io are skipped. A rerun that builds again ("Re-run all jobs", or
+  one build job) gets archives with other checksums. If the release is already published, its own files are
+  used from there on, with a warning when they differ: for the SBOM attestations and the formula. If they
+  don't match their `SHA256SUMS`, or can't be shown to come from this workflow and the commit the run started from, the
+  `release` job fails. The image is built again too, with another digest: the one that is tagged `X.Y.Z` is
+  kept if it names the released commit and this workflow attested it in this release's run; if not, the `ghcr` job
+  fails and tags nothing. (An image that a run tagged but didn't get to attest: "Re-run failed jobs"
+  attests it. If the image was built again since, delete that version of the package first, then "Re-run failed
+  jobs".)
 - **CLI:** `rb` is built for 7 targets on native runners, with no caches and with
   `--locked --profile dist --features full` (web UI included):
   - Linux gnu and musl, x86_64 and aarch64
@@ -360,30 +377,46 @@ The design is in `docs/research/release-pipeline.md`.
 - **Desktop app:** a macOS `.app` (ad-hoc signed), a Linux tar.gz and a Windows zip.
 - **Checks before publishing:** one sorted `SHA256SUMS`. Each archive is unpacked and
   smoke-tested from there on a clean runner of its own OS/arch (musl inside Alpine). The image is smoke-tested per arch.
-- **Publishing:** a draft release is uploaded, gets an `actions/attest` provenance attestation
-  over `SHA256SUMS`, is verified with `gh attestation verify`, and is then published. After that:
-  SBOM attestations, the multi-arch `ghcr.io/kaeawc/rust-build` image (BuildKit provenance + SBOM
-  and an attestation), and `Formula/rust-build.rb` in `kaeawc/homebrew-tap`.
-- **Dry runs:** "Run workflow" (`workflow_dispatch`), the release PR (`release/` branch), and any
-  PR touching `release.yml`, `scripts/release/` or `ci/Dockerfile`, run everything up to
-  publishing. Nothing is pushed, and the artifacts are kept for 14 days. Merge the release PR once
-  its dry run passes: a target that fails to build, or a macOS binary that won't load on macOS 15,
-  then fails before the tag instead of after.
+- **Publishing:** the files get an `actions/attest` provenance attestation over `SHA256SUMS`, which is
+  checked with `gh attestation verify`, then go into a draft release, which is published last. After that:
+  SBOM attestations, the multi-arch `ghcr.io/tinkworks/rust-build` image (BuildKit provenance + SBOM
+  and an attestation), and `Formula/rust-build.rb` in `tinkworks/homebrew-tap`.
+- **Dry runs:** a PR touching `release.yml`, `scripts/release/`, `ci/release-evidence.txt` or
+  `ci/Dockerfile` runs everything up to publishing. It takes no lock, nothing is pushed, and the artifacts are
+  kept for 14 days.
+
+**When a release fails.** Each run's summary says what it did.
+
+- **Before the tag** nothing is out, and the lock is deleted. Fix the cause and dispatch again.
+- **After the tag** the lock stays. "Re-run failed jobs", or dispatch again, which does the same and refuses
+  to start a second release until that one is finished and its bump is merged.
+- **`formula` or `homebrew`** failing leaves the run green, with an error on the job: re-run that job.
+- **No green commit within the limits:** fix `main`, re-run a run that was cancelled, or give `OVERRIDE`.
+- **"isn't above the highest tag":** the last release's bump pull request isn't merged.
+- **The bump pull request conflicts:** re-run that run's `bump` job, which writes it again on the new tip.
+- **A run older than 30 days can't be re-run.** Make the missing parts by hand, then delete
+  `release-in-progress`. Do the same for a lock whose tag names no run or another one.
 
 **One-time setup before the first release:**
 
-1. `scripts/release/setup-github.sh` creates the `release` and `crates-io` environments, each
-   deployable only from branch `main` and tags `v*` (or Settings → Environments by hand).
-   Optionally add yourself as a required reviewer on `release` for a last check before anything
-   goes public.
-2. In that environment, add the secret **`HOMEBREW_TAP_TOKEN`**: a fine-grained personal access
-   token for `kaeawc/homebrew-tap` with **Contents: Read and write**. It is the only secret.
-   GHCR, the release and the attestations use the workflow's `GITHUB_TOKEN`. Without the secret,
-   only the `homebrew` job fails; the release itself still publishes.
-3. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,
+1. `scripts/release/setup-github.sh` creates the `release`, `crates-io` and `app-broker` environments, each
+   deployable only from branch `main` (or Settings → Environments by hand). No required reviewers: a
+   run that waits for one holds the lock.
+2. Install a GitHub App on the repository with **Contents** and **Pull requests: Read and write**, and put
+   its id and private key in `app-broker` as **`GH_APP_ID`** and **`GH_APP_PRIVATE_KEY`**. The tag and the
+   bump pull request are made with its token: checks don't run on a pull request opened with the workflow's
+   own. Let the App create tags in the `v*` tag ruleset. Without the key a release fails before it locks.
+3. In `release`, add the secret **`HOMEBREW_TAP_TOKEN`**: a fine-grained personal access
+   token for `tinkworks/homebrew-tap` with **Contents: Read and write**. GHCR, the release and the attestations use the workflow's `GITHUB_TOKEN`. Without the secret,
+   only the `homebrew` job fails; the release itself still publishes. That job only pushes: the tap's
+   own check runs before it in the job `formula`, which has no secret.
+4. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,
    `HOMEBREW_TAP=false` skips the tap.
-4. After the first publish, make the GHCR package public (Package settings → Change visibility).
-   Then update the tap's `formula-audit.yml`, which only audits `auto-mobile` today.
+5. After the first publish, make the GHCR package public (Package settings → Change visibility).
+6. If the tap has a `scripts/check.sh`, it has to accept the formula, or the job `formula` fails and
+   nothing is pushed; the release itself still publishes. tinkworks' tap wants a row in its README with
+   the formula's description, and a formula whose test runs `<repository> --version`: it refuses a
+   binary that has another name than its repository.
 
 ### crates.io (opt-in)
 
@@ -394,20 +427,20 @@ deleting its `publish.workspace = true` line. From then on each release run:
   from its `.crate`, the way users get it. A packaging failure stops the release.
 - **Publishes** after the GitHub release, with no stored token: the `crates-io` job swaps its OIDC
   token for a 30-minute crates.io token (trusted publishing) and revokes it when done.
-  `scripts/release/publish.sh` checks each `name version` against the sparse index and runs one
+  `release-plan publish` checks each `name version` against the sparse index and runs one
   `cargo publish --locked -p a -p b ...` for the rest, in dependency order. A rerun after a rate
   limit or network error carries on where it stopped; a rerun of a finished release publishes
   nothing and succeeds.
 - **Checks semver** with `cargo semver-checks` against each crate's last published version, so a
   breaking change in a minor or patch bump fails before anything is published. A crate's first
   release has no baseline and skips it.
-- **Checks every PR** the same way (CI `semver` job, `publish.sh api`) once a crate has a release:
+- **Checks every PR** the same way (CI `semver` job, `release-plan publish api`) once a crate has a release:
   while its version is still the published one, the PR is checked as a minor release, so any
   breaking change to its public API fails. For an intended break, label the PR `breaking-change`
   and re-run the job.
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
-(`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
+(`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `set-version.sh` rewrites the pins
 with the version. Every crate already has a `README.md`, links to the license files and docs.rs settings.
 What a crate needs before it can opt in:
 
@@ -418,24 +451,27 @@ What a crate needs before it can opt in:
   Tests that read outside it go in `exclude`, as `apps/rb` does with `tests/`. `rb-web` embeds
   `web/dist` in a checkout; for the packaged crate the release copies the built UI into the
   crate's gitignored `dist/`, which its `include` packages, so a published `rb-web` serves the UI.
-  cargo counts that copy as uncommitted, so `publish.sh` passes `--allow-dirty` only after
+  cargo counts that copy as uncommitted, so `release-plan publish` passes `--allow-dirty` only after
   checking that git shows no modified or untracked file.
 
 **First release, in this order** (before the first release that publishes a crate). Trusted
 publishing can't create a crate, so a crate crates.io has never seen would fail the release's last
-job; the `verify` job checks for that first (`scripts/release/preflight.sh`): an error on a
-release, a warning on the release PR's dry run.
+job; the `verify` job checks for that first (`release-plan preflight`): an error on a
+release, a warning on a PR's dry run.
 
-1. Environments: `scripts/release/setup-github.sh` (creates `crates-io` with its rules).
+1. Environments: `scripts/release/setup-github.sh` (creates `crates-io` with its rules). Not `release-plan init
+   environments`, though the preflight's warning names it: that also lets `v*` tags deploy, and it doesn't
+   create `app-broker`.
 2. First publish with a token: a crates.io API token with the `publish-new` scope, given with
    `cargo login < token-file` (pasted into `cargo login`, it stays in the scrollback) or
-   `CARGO_REGISTRY_TOKEN`. Then `scripts/release/first-publish.sh` publishes the crates crates.io
+   `CARGO_REGISTRY_TOKEN`. Then
+   `"$(scripts/ci/pinned-binary.sh tinkworks/release-plan)" init first-publish` publishes the crates crates.io
    has never seen. crates.io allows 5 new crates at once, then about one every 10 minutes: for
    more than 5, rerun it at the time the 429 names (published crates are skipped).
-3. Trusted publishers: `first-publish.sh` ends by printing each crate's page and the values
+3. Trusted publishers: that command ends by printing each crate's page and the values
    (this repository, workflow `release.yml`, environment `crates-io`).
 4. Revoke the token.
-5. Merge the release PR, only now: merging earlier races the bootstrap.
+5. `make release`, only now.
 
 ## Repository security
 
@@ -444,15 +480,17 @@ release, a warning on the release PR's dry run.
 - `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
   `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
-- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action` and `kaeawc/ci-setup`,
-  all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;
-  checkout doesn't persist credentials; outside contributors' workflow runs need approval.
+- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action`,
+  `tinkworks/ci-setup` and `tinkworks/ci-verdict`, all pinned to commit SHAs (Dependabot updates the
+  pins); the workflow token is read-only; checkout doesn't persist credentials; outside contributors'
+  workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private
   vulnerability reporting ([SECURITY.md](SECURITY.md)).
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
-at your option, the Rust ecosystem's usual dual license. Unless you explicitly state otherwise, any
-contribution intentionally submitted for inclusion in this project by you, as defined in the
-Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Licensed under the [Functional Source License, Version 1.1, ALv2 Future License](LICENSE-FSL.md)
+(FSL-1.1-ALv2): the source is available, you may use it for anything except a competing service, and
+each version becomes Apache-2.0 two years after its release. Unless you explicitly state otherwise,
+any contribution intentionally submitted for inclusion in this project by you is licensed the same
+way.

@@ -12,7 +12,7 @@
 #   --no-warm  skip `cargo fetch`, `cargo check --all-targets` and `cargo nextest run --no-run`
 #   --desktop  also install the desktop app's system libraries (Rune on Linux) strip:desktop
 #
-# On a small VM (scripts/low-disk.sh: RB_LOW_DISK=1, or under 20 GB free or 8 GB of RAM) it
+# On a small VM (scripts/ci/ci-setup.sh host: RB_LOW_DISK=1, or under 20 GB free or 8 GB of RAM) it
 # switches on low-disk mode: it exports RB_LOW_DISK=1 from ~/.profile and ~/.bashrc, writes the
 # mode's settings to $CARGO_HOME/config.toml so every later cargo command builds without
 # incremental output or debuginfo, and prunes target/ before warming the caches.
@@ -37,7 +37,7 @@ done
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export PATH="$CARGO_HOME/bin:$HOME/.local/bin:$PATH"
 bin="$CARGO_HOME/bin"
-version() { scripts/ci/tools.sh version "$1"; }
+version() { scripts/ci/ci-setup.sh tools version "$1"; }
 toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 # Every tool in ci/tools.txt that `cargo binstall` installs (a crate name, not "-"), but binstall
 # itself, which comes first from its own tarball.
@@ -47,7 +47,7 @@ if $plan; then
   echo "rust $toolchain"
   for t in cargo-binstall "${crates[@]}" shellcheck actionlint; do echo "$t $(version "$t")"; done
   echo "bun $(version bun)" # strip:web
-  scripts/low-disk.sh status | head -1
+  scripts/ci/ci-setup.sh host status | head -1
   exit 0
 fi
 
@@ -121,7 +121,7 @@ binstall() {
 
 cargo_tools() {
   # shellcheck disable=SC2046 # one argument per tool@version
-  cargo binstall -y --locked --disable-telemetry --log-level warn $(scripts/ci/tools.sh binstall "${crates[@]}")
+  cargo binstall -y --locked --disable-telemetry --log-level warn $(scripts/ci/ci-setup.sh tools binstall "${crates[@]}")
 }
 
 shellcheck_bin() {
@@ -149,29 +149,29 @@ bun_bin() {
 # strip:web end
 
 low_disk() {
-  scripts/low-disk.sh status || return 1
-  scripts/low-disk.sh enabled || return 0
+  scripts/ci/ci-setup.sh host status || return 1
+  scripts/ci/ci-setup.sh host enabled || return 0
   # For the warm-up below, then for every later shell and cargo command.
   local lowdisk f config="$CARGO_HOME/config.toml"
-  lowdisk=$(scripts/low-disk.sh env) || return 1
+  lowdisk=$(scripts/ci/ci-setup.sh host env) || return 1
   eval "$lowdisk"
   for f in "$HOME/.profile" "$HOME/.bashrc"; do
     grep -qx 'export RB_LOW_DISK=1' "$f" 2>/dev/null || echo 'export RB_LOW_DISK=1' >>"$f" || return 1
   done
-  local marker="# Written by scripts/cloud-env-setup.sh: low-disk mode (scripts/low-disk.sh)."
+  local marker="# Written by scripts/cloud-env-setup.sh: low-disk mode (scripts/ci/ci-setup.sh host)."
   if [[ ! -e $config || $(head -1 "$config") == "$marker" ]]; then
-    { echo "$marker"; scripts/low-disk.sh cargo-config; } >"$config" || return 1
+    { echo "$marker"; scripts/ci/ci-setup.sh host cargo-config; } >"$config" || return 1
     echo "low-disk settings in $config"
   else
     # Not ours: don't merge into someone's config. RB_LOW_DISK=1 still applies to scripts/check.sh.
     echo "$config exists; add these to it yourself:" >&2
-    scripts/low-disk.sh cargo-config >&2
+    scripts/ci/ci-setup.sh host cargo-config >&2
   fi
-  scripts/low-disk.sh prune
+  scripts/ci/ci-setup.sh host prune
 }
 
 warm() {
-  scripts/low-disk.sh preflight || return 1
+  scripts/ci/ci-setup.sh host preflight || return 1
   # What an agent runs first: `cargo c` (check) and `cargo t` (nextest), both on the dev profile.
   cargo fetch --locked &&
     cargo check --workspace --all-targets --locked &&
@@ -183,7 +183,7 @@ echo "== rust $toolchain"; rust || warn "rust $toolchain"
 echo "== cargo-binstall"; binstall || warn cargo-binstall
 echo "== cargo tools"; cargo_tools || warn "cargo tools"
 echo "== shellcheck"; shellcheck_bin || warn shellcheck
-echo "== actionlint"; scripts/ci/actionlint.sh "$bin" || warn actionlint
+echo "== actionlint"; scripts/ci/ci-setup.sh tools install --dir "$bin" actionlint || warn actionlint
 echo "== bun"; bun_bin || warn bun # strip:web
 echo "== low-disk mode"; low_disk || warn "low-disk mode"
 if $warm; then echo "== warm caches"; warm || warn "warm caches"; fi

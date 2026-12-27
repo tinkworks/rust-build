@@ -1,0 +1,33 @@
+121 rustc runs, 95 links, 398 s of rustc time
+
+   129.4 s  32.5%  linking executables (test, bin)
+    61.2 s  15.4%  incremental cache writes
+    53.9 s  13.6%  MIR and monomorphization
+    42.6 s  10.7%  type checking
+    39.8 s  10.0%  macro expansion
+    32.5 s   8.2%  other (parsing, lints, setup)
+    13.7 s   3.4%  LLVM passes and object code
+    11.7 s   3.0%  name resolution
+     5.0 s   1.3%  borrow checking
+     4.4 s   1.1%  LLVM IR generation
+     3.3 s   0.8%  linking libraries (rlib)
+     0.0 s   0.0%  metadata encoding
+
+by crate (s): total | macro expansion | name resolution | type checking | borrow checking | MIR and monomorphization | LLVM IR generation | LLVM passes and object code | linking executables (test, bin) | linking libraries (rlib) | incremental cache writes | metadata encoding
+   67.0 simee_core                7.6    2.7    7.7    1.6    7.2    4.4   10.6    3.3    0.4   16.3    0.0
+   55.0 simee_api                12.1    2.3    6.8    0.8    9.9    0.0    0.0    5.4    0.7   13.2    0.0
+   23.4 simee                     4.1    0.6    1.7    0.3    2.4    0.0    0.1    9.6    0.0    4.0    0.0
+   22.4 simee_emu_vmm             1.8    1.1    4.0    0.3    3.9    0.0    0.1    2.0    0.8    4.2    0.0
+   14.8 simee_android             1.3    0.6    2.3    0.5    2.4    0.0    0.1    3.1    0.1    3.0    0.0
+   14.3 simee_mcp                 1.5    0.4    1.7    0.2    3.1    0.0    0.1    4.0    0.1    3.0    0.0
+    9.0 emu                       0.7    0.3    0.9    0.1    1.0    0.0    0.0    3.8    0.0    1.3    0.0
+    8.9 simee_body                1.6    0.4    1.1    0.1    1.4    0.0    0.0    1.2    0.1    1.6    0.0
+    8.7 simee_api_tooling         0.7    0.2    1.2    0.1    1.7    0.0    0.0    2.3    0.1    2.4    0.0
+    6.9 simee_recording           1.0    0.3    1.0    0.1    0.6    0.0    0.0    1.3    0.1    0.9    0.0
+    6.5 simee_netshape            0.7    0.3    1.0    0.1    1.1    0.0    0.0    1.3    0.1    1.5    0.0
+    6.3 e2e                       0.0    0.1    0.2    0.0    0.8    0.0    0.0    4.9    0.0    0.1    0.0
+    5.7 parity_backend            0.1    0.1    0.2    0.0    0.8    0.0    0.0    4.2    0.0    0.2    0.0
+    5.7 simee_prefs_links         0.5    0.1    0.9    0.1    1.0    0.0    0.0    1.7    0.1    1.2    0.0
+    5.5 simee_whep_tests          0.3    0.1    0.8    0.0    0.8    0.0    0.1    3.0    0.1    0.2    0.0
+
+cargo wall time 113 s; seconds with n rustc running: 0: 0, 1: 0, 2: 21, 3: 1, 4: 91

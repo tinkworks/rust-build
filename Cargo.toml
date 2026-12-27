@@ -14,37 +14,37 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.99"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/kaeawc/rust-build"
+rust-version = "1.100"
+license = "FSL-1.1-ALv2"
+repository = "https://github.com/tinkworks/rust-build"
 keywords = ["http", "tls", "tunnel", "server", "cli"]
 categories = ["network-programming", "web-programming::http-server", "command-line-utilities"]
 # Opt-in crates.io publishing: a crate that drops `publish.workspace = true` is published by the
-# release workflow (scripts/release/publish.sh; README "Releases → crates.io").
+# release workflow (release-plan publish; README "Releases → crates.io").
 publish = false
 
 # Every crate inherits deps from here, so each dependency is built with one feature set no matter
 # which `-p` subset you build: switching between `cargo test -p rb-core` and a full build doesn't
 # recompile shared deps. TLS uses `ring` everywhere: no aws-lc-sys (cmake + a large C build).
 # Internal crates carry an exact `=X.Y.Z` pin: crates.io resolves a published crate's internal deps
-# by it. scripts/release/set-version.sh (run by bump.sh) rewrites the pins with the version.
+# by it. scripts/release/set-version.sh (run by green.sh) rewrites the pins with the version.
 [workspace.dependencies]
-rb-core = { path = "crates/rb-core", version = "=0.1.0" }
-rb-tokens = { path = "crates/rb-tokens", version = "=0.1.0" }
-rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
-rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
-rb-server = { path = "crates/rb-server", version = "=0.1.0" }
-rb-client = { path = "crates/rb-client", version = "=0.1.0" }
+rb-core = { path = "crates/rb-core", version = "=0.1.1" }
+rb-tokens = { path = "crates/rb-tokens", version = "=0.1.1" }
+rb-testkit = { path = "crates/rb-testkit", version = "=0.1.1" }
+rb-tls = { path = "crates/rb-tls", version = "=0.1.1" }
+rb-server = { path = "crates/rb-server", version = "=0.1.1" }
+rb-client = { path = "crates/rb-client", version = "=0.1.1" }
 # strip:tunnel begin
-rb-tunnel = { path = "crates/rb-tunnel", version = "=0.1.0" }
+rb-tunnel = { path = "crates/rb-tunnel", version = "=0.1.1" }
 # strip:tunnel end
-rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.0" }
-rb-db = { path = "crates/rb-db", version = "=0.1.0" }
-rb-jobs = { path = "crates/rb-jobs", version = "=0.1.0" }
+rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.1" }
+rb-db = { path = "crates/rb-db", version = "=0.1.1" }
+rb-jobs = { path = "crates/rb-jobs", version = "=0.1.1" }
 # strip:web begin
-rb-web = { path = "crates/rb-web", version = "=0.1.0" }
+rb-web = { path = "crates/rb-web", version = "=0.1.1" }
 # strip:web end
 
 anyhow = "1"
@@ -77,6 +77,10 @@ prometheus-client = "0.26"
 # Database backends: only compiled with the `postgres` / `valkey` features.
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-serde_json-1"] }
 deadpool-postgres = { version = "0.15.0", default-features = false, features = ["rt_tokio_1"] }
+# Embedded Postgres wire server for the data-layer tests (dev-dependency only): with feature
+# `postgres`, `test_database()` runs on pgmem when RB_TEST_DATABASE_URL is unset. `server` is the
+# wire protocol; jsonb-fidelity stays off so it does not change our serde_json.
+pgmem = { version = "0.2.1", default-features = false, features = ["server"] }
 crc32fast = "1"
 # TLS via rustls with no provider feature: rb-db installs ring as the process default.
 redis = { version = "1.8.2", default-features = false, features = ["tokio-rustls-comp", "connection-manager"] }
@@ -103,6 +107,39 @@ loom = { version = "0.7", default-features = false }
 # Rust → TypeScript types for web/src/api/gen (feature `ts`, only for `make types`).
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 # strip:web end
+
+# Files no crate compiles and no test reads, so `one-unit affected` need not answer 125 ("can't tell")
+# when they change beside a crate. Paths from here, whole directories too, no globs. A file below a
+# directory here that a test does read is in the `[package.metadata.one-unit] reads` of the test's
+# crate, which goes first. rb-classify's tests check that, and that each entry exists: one-unit
+# answers 125 to every change when one doesn't. The rest of `scripts` and `.github/workflows` stay out:
+# tests read some of them. In a project made from the template: docs/template.md, step 4.
+[workspace.metadata.one-unit]
+ignore = [
+    ".claude",
+    ".editorconfig",
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE",
+    ".github/dependabot.yml",
+    ".github/home-repository",
+    ".github/labels.tsv",
+    ".github/pull_request_template.md",
+    ".shellcheckrc",
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "Makefile",
+    "SECURITY.md",
+    "_typos.toml",
+    "bacon.toml",
+    "bazel", # strip:bazel
+    "changelog.d",
+    "docs",
+    "experiments",
+    "fuzz", # strip:fuzz
+    "mek",
+    "scripts/template",
+    "web", # strip:web
+]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

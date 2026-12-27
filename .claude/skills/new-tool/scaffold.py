@@ -6,7 +6,8 @@
 Clones the template's main into DEST, runs its own scripts (strip.py drops every optional
 component, init.py renames), then deletes everything a small command-line tool doesn't need and
 writes `files/` over what is left. Tool versions, action pins and the Rust version come from the
-clone, so they are never copied here. Ends with one commit on `main` in a fresh history, and
+clone, so they are never copied here: the pinned tools in the new `ci/tools.txt` and
+`ci/tools.sha256` too (releases.py `pinned`, which `releases.py pin` uses to update them later). Ends with one commit on `main` in a fresh history, and
 no remote. Needs git, python3 and cargo.
 """
 import argparse
@@ -17,10 +18,22 @@ import sys
 import tomllib
 from pathlib import Path
 
+import releases
+
 FILES = Path(__file__).resolve().parent / "files"
-TEMPLATE = "https://github.com/kaeawc/rust-build.git"
+TEMPLATE = "https://github.com/tinkworks/rust-build.git"
 # Everything else the template has is deleted. A file here is used as the template has it.
-KEEP = (".shellcheckrc", "CLAUDE.md", "LICENSE-APACHE", "LICENSE-MIT", "rust-toolchain.toml", "rustfmt.toml", "scripts/ci/result.sh")
+KEEP = (
+    ".shellcheckrc",
+    "CLAUDE.md",
+    "LICENSE-FSL.md",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "scripts/ci/pinned-binary.sh",
+)
+# The released tools a new tool runs from its first commit, pinned in its ci/tools.txt: lock-rules and
+# repo-rules in CI, release-plan in release.yml.
+PINNED = ("lock-rules", "release-plan", "repo-rules")
 
 
 def run(*cmd, cwd):
@@ -80,7 +93,7 @@ def main():
     commit = run("git", "rev-parse", "HEAD", cwd=dest).strip()
     fill = values(dest, a.repo, a.about)
     written = {}
-    for src in sorted(p for p in FILES.rglob("*") if p.is_file()):
+    for src in sorted(p for p in FILES.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
         rel = str(src.relative_to(FILES)).removesuffix(".in")
         # `${{ ... }}` is GitHub's, not ours.
         written[rel] = re.sub(r"(?<!\$)\{\{([\w:./-]+)\}\}", fill, src.read_text())
@@ -93,6 +106,8 @@ def main():
     run("git", "add", "-A", cwd=dest)
     run("git", *nobody, "commit", "--quiet", "-m", "strip", cwd=dest)
     run("scripts/template/init.py", "--name", ident, "--repo", a.repo, "--no-cargo", cwd=dest)
+    txt, sums = releases.pinned((dest / "ci/tools.txt").read_text(), (dest / "ci/tools.sha256").read_text(), PINNED)
+    written["ci/tools.txt"], written["ci/tools.sha256"] = txt, sums
 
     # Then the cut: keep the list above, delete the rest, the template's history included.
     kept = {f: (dest / f).read_text() for f in KEEP}
@@ -101,26 +116,23 @@ def main():
             shutil.rmtree(p)
         else:
             p.unlink()
-    result = kept.pop("scripts/ci/result.sh")
-    result = replace_once(
-        result,
-        "scripts/ci/dispatch.sh ${WORKFLOW%.yml} $job <sha>",
-        "gh workflow run $WORKFLOW -f job=$job -f ref=<sha>",
-    )
-    result = replace_once(result, " so a red main can be bisected with\n# scripts/ci/dispatch.sh.\n", " so a red main can be bisected.\n")
-    written["scripts/ci-result.sh"] = result
+    # One level up.
+    binary = kept.pop("scripts/ci/pinned-binary.sh")
+    binary = replace_once(binary, "bin=$(scripts/ci/pinned-binary.sh owner/name)", "bin=$(scripts/pinned-binary.sh owner/name)")
+    binary = replace_once(binary, 'cd "$(dirname "$0")/../.."', 'cd "$(dirname "$0")/.."')
+    written["scripts/pinned-binary.sh"] = binary
     for rel, text in {**kept, **written}.items():
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         (dest / rel).write_text(text)
-    (dest / "scripts/ci-result.sh").chmod(0o755)
+    (dest / "scripts/pinned-binary.sh").chmod(0o755)
 
     run("cargo", "fmt", cwd=dest)
     run("cargo", "generate-lockfile", "--quiet", cwd=dest)
     run("git", "init", "--quiet", "--initial-branch", "main", cwd=dest)
     run("git", "add", "-A", cwd=dest)
-    run("git", "commit", "--quiet", "-m", f"Scaffold from kaeawc/rust-build@{commit[:12]}", cwd=dest)
+    run("git", "commit", "--quiet", "-m", f"Scaffold from tinkworks/rust-build@{commit[:12]}", cwd=dest)
     count = len(run("git", "ls-files", cwd=dest).splitlines())
-    print(f"{dest}: {count} files, from kaeawc/rust-build@{commit[:12]}")
+    print(f"{dest}: {count} files, from tinkworks/rust-build@{commit[:12]}")
 
 
 if __name__ == "__main__":

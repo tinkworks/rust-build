@@ -1,7 +1,8 @@
 # Development
 
 The everyday commands are in the [README](../README.md#the-fast-loop) and
-[AGENTS.md](../AGENTS.md#build--validate). This page covers setups beyond one checkout.
+[AGENTS.md](../AGENTS.md#build--validate). This page covers setups beyond one checkout. What the compiler, its backend and the linker cost
+on a large workspace is in [compiler-backend.md](compiler-backend.md).
 
 ## Working in several worktrees
 
@@ -376,7 +377,7 @@ installs everything a session needs, and the versions match CI's:
   - nextest, deny, llvm-cov, typos, zizmor and the rest, through `cargo binstall`;
   - shellcheck, bun and cargo-binstall itself, as release tarballs checked against
     `ci/tools.sha256`;
-  - actionlint, the same way, through the script CI uses (`scripts/ci/actionlint.sh`).
+  - actionlint, the same way, through the command CI uses (`scripts/ci/ci-setup.sh tools install actionlint`).
 
 It then warms the caches with `cargo fetch`, `cargo check --all-targets` and
 `cargo nextest run --no-run`, so the first `cargo c` and `cargo t` don't start cold.
@@ -412,7 +413,8 @@ free disk before a build starts. After every gate, `target/` holds 629 MB in the
 fresh clone with no manual cleanup, peaking at 1.77 GB of memory and using 1.03 GB of disk
 ([S7](benchmarks.md#sizes)).
 
-Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
+Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/ci/ci-setup.sh host` (the
+pinned ci-setup binary, `ci/tools.txt`) switches it on by
 itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the
 host has less than 8 GB of RAM (`RB_LOW_DISK_RAM_GB`); `RB_LOW_DISK=0` keeps it off. In a
 container, RAM is its cgroup's memory limit when that is lower than the host's. In the mode:
@@ -429,14 +431,16 @@ container, RAM is its cgroup's memory limit when that is lower than the host's. 
 ```bash
 scripts/check.sh                       # fmt check, clippy, deny, tests, in the mode when it applies
 scripts/check.sh --no-test             # without the tests
-scripts/low-disk.sh status             # whether the mode is on, and why
-eval "$(scripts/low-disk.sh env)"      # the mode's variables in this shell, for plain cargo
-scripts/low-disk.sh preflight [GB]     # just the free-disk check
-scripts/low-disk.sh prune              # just the pruning
+scripts/ci/ci-setup.sh host status      # whether the mode is on, and why
+eval "$(scripts/ci/ci-setup.sh host env)" # the mode's variables in this shell, for plain cargo
+scripts/ci/ci-setup.sh host preflight [GB] # just the free-disk check
+scripts/ci/ci-setup.sh host prune       # just the pruning
 ```
 
 `scripts/cloud-env-setup.sh` switches the mode on for the VM it sets up when it applies: it
 exports `RB_LOW_DISK=1` from `~/.profile` and `~/.bashrc`, and writes the settings to
 `$CARGO_HOME/config.toml`, so a plain `cargo t` in a later session gets them too (it leaves a
 config file it didn't write alone and prints the lines to add). Incremental builds are what make
-an edit-rebuild loop fast, so on a machine with room, leave the mode off.
+an edit-rebuild loop fast, so on a machine with room, leave the mode off. The benchmark scripts
+(`scripts/bench-build.sh`, `scripts/bench-variants.sh`) set the manifest's own settings over that
+file (`scripts/bench-env.py`).

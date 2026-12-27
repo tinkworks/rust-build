@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Prove the template renames cleanly: clone HEAD into a throwaway directory, run init.py with a
-# crate prefix and a binary name that differ, and MIT alone where the template is dual-licensed,
+# crate prefix and a binary name that differ, and the template's FSL-1.1-ALv2 license kept,
 # then require that nothing still names the template, that a second run changes nothing, that the
 # written rules (repo-rules.toml) still hold, and that the renamed workspace builds, passes its
-# tests (the license checks among them) and its dependency policy. CI's Template workflow runs
-# this; locally it checks HEAD, not the working tree.
+# tests (the license checks among them) and its dependency policy; shellcheck passes on its scripts;
+# its release renders a Homebrew formula that Homebrew can load (check-brew.sh), and a rerun of the
+# release, in the renamed tree, keeps to the published files (check-rerun.sh). CI's Template
+# workflow runs this; locally it checks HEAD, not the working tree.
 #
 #   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only (no cargo)
 set -euo pipefail
@@ -24,17 +26,21 @@ cd "$dir/acme"
 commit() { git add -A && git -c user.name=template-check -c user.email=template-check@example.invalid commit -qm "$1"; }
 git init -q && commit template
 
-init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license mit --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
+init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
 
 # Before anything is renamed: a license choice whose file is gone fails without writing a thing.
 echo "== --license dual without LICENSE-APACHE (must fail, tree untouched)"
-git rm -q LICENSE-APACHE && commit no-apache
 if out=$(python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license dual --no-cargo 2>&1); then
-  echo "check: --license dual passed without LICENSE-APACHE" >&2; exit 1
+  echo "check: --license dual passed without LICENSE-MIT and LICENSE-APACHE" >&2; exit 1
 fi
-grep -q 'needs LICENSE-APACHE' <<<"$out" || { echo "check: unexpected failure: $out" >&2; exit 1; }
+grep -q 'needs LICENSE-MIT, LICENSE-APACHE' <<<"$out" || { echo "check: unexpected failure: $out" >&2; exit 1; }
 [[ -z "$(git status --porcelain)" ]] || { echo "check: the failed init left changes" >&2; git status --short >&2; exit 1; }
-git reset -q --hard HEAD~1
+
+# With one name for both, as most projects have: the tests below expect "ac", which hides a renamed input.
+echo "== the template scripts' tests pass in a copy renamed with one name"
+python3 scripts/template/init.py --name acme --bin acme --repo example/acme-tools --strict --no-cargo
+bash scripts/template/strip.test.sh
+git reset -q --hard && git clean -fdq
 
 echo "== init"
 init
@@ -45,13 +51,19 @@ again=$(init)
 echo "$again"
 grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a second init changed the tree" >&2; exit 1; }
 
+# A rename that changes a variable's assignment but not its uses (rb= but "$rb") passes every
+# leftover check; shellcheck sees the unset variable (SC2154) and the unused one (SC2034).
+echo "== shellcheck on the renamed tree's scripts"
+git ls-files -z '*.sh' | xargs -0 shellcheck
+
 echo "== the written rules hold on the renamed tree"
 REPO_RULES_DIR="${REPO_RULES_DIR:-$root/target/tools}" scripts/ci/repo-rules.sh
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
 [[ "$(cat .github/home-repository)" == example/acme-tools ]] || { echo "check: .github/home-repository (the runner gate) was not renamed" >&2; exit 1; }
-[[ "$(bash scripts/release/license.sh)" == MIT && -f LICENSE-MIT && ! -e LICENSE-APACHE && ! -e crates/acme-core/LICENSE-APACHE ]] ||
-  { echo "check: --license mit did not leave MIT alone" >&2; exit 1; }
+release_plan=$(PINNED_DIR="${PINNED_DIR:-$root/target/tools}" scripts/ci/pinned-binary.sh tinkworks/release-plan)
+[[ "$("$release_plan" license)" == FSL-1.1-ALv2 && -f LICENSE-FSL.md && -L crates/acme-core/LICENSE-FSL.md ]] ||
+  { echo "check: init without --license did not keep FSL-1.1-ALv2" >&2; exit 1; }
 
 echo "== update.sh finds the template commit by its tree"
 head=$(git -C "$root" rev-parse HEAD)
@@ -65,6 +77,12 @@ patch=$(printf '%s\n' $'diff --git a/crates/rb-core/src/lib.rs b/crates/rb-core/
   python3 scripts/template/init.py --filter --name acme --bin ac --repo example/acme-tools)
 want=$'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+use acme_core::clock; // ac serve, ACME_PORT\n'"$own"
 [[ "$patch" == "$want" ]] || { printf 'check: --filter gave\n%s\nwant\n%s\n' "$patch" "$want" >&2; exit 1; }
+echo "== the release's Homebrew formula"
+(cd "$root" && scripts/template/check-brew.sh)
+# In the renamed tree: there an archive that is named after the crates, not after the binary, isn't found.
+echo "== a release that is run again"
+(cd "$root" && PINNED_DIR="${PINNED_DIR:-$root/target/tools}" scripts/template/check-rerun.sh "$dir/acme")
+
 if ((run_tests)); then
   echo "== build and test"
   cargo check --locked --all-targets --all-features
