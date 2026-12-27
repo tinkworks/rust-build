@@ -24,6 +24,12 @@ check() {
   [[ $rc == "$code" ]] || bad "$event $needs -> exit $rc, want $code ($want)"
   [[ "$(head -n 1 "$scratch/summary")" == "## ci: $want at 012345678"* ]] ||
     bad "$event $needs: the summary says: $(head -n 1 "$scratch/summary")"
+  [[ "$event" == pull_request ]] || return 0
+  : >"$scratch/output"
+  NEEDS=$needs GITHUB_OUTPUT="$scratch/output" GITHUB_STEP_SUMMARY=/dev/null bash -e "$scratch/green.sh" >/dev/null 2>&1 ||
+    bad "$needs: ci.yml's step green fails"
+  [[ "$(cat "$scratch/output")" == "$([[ $want != green ]] || echo green=true)" ]] ||
+    bad "$needs: ci.yml's step green says '$(cat "$scratch/output")', result.sh $want"
 }
 # As GitHub writes `needs`: these jobs skipped, the rest of ci.yml's succeeded.
 skipping() {
@@ -33,6 +39,12 @@ skipping() {
     | reduce $jobs[] as $j ({}; .[$j] = {result: (if ($skip | index([$j])) then "skipped" else "success" end), outputs: {}})'
 }
 events=(pull_request push merge_group workflow_dispatch repository_dispatch)
+
+# ci.yml's `ci` job doesn't run result.sh on a pull request that its step `green` calls green: the step's
+# own script, on the same input, has to say green when result.sh does and never otherwise.
+awk '/^      - id: green$/ { on = 1; next } on && /^      - / { exit } run && /^          / { print substr($0, 11) } on && /^        run: \|$/ { run = 1 }' \
+  "$here/../../.github/workflows/ci.yml" >"$scratch/green.sh"
+grep -q 'green=true' "$scratch/green.sh" || bad "ci.yml has no step \`green\` that this test can read"
 
 # What a good run of each event gives. `semver` waits for a first release; a pull request leaves the
 # slow jobs to main; a dispatch runs what it was asked for.

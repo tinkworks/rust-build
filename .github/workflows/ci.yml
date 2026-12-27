@@ -82,6 +82,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       released: ${{ steps.released.outputs.crates }}
+      same-verdict: ${{ steps.same-verdict.outputs.same }}
     steps:
       # The code, the toolchain and the dependencies, at the same time (docs/ci.md, "Getting a job ready").
       - id: setup
@@ -91,7 +92,13 @@ jobs:
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
-          skip: deps
+          # What `cargo deny` and `cargo shear` read: every crate's source, unpacked. Nothing is built.
+          # Never ~/.cargo/registry/index: `cargo deny` reads there which versions are yanked and doesn't
+          # refresh it, so a cached one would hide a yank. Nor ~/.cargo/git: a cached checkout would hide
+          # that a git dependency is gone upstream.
+          deps-path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
       # In a VM of the pool, or when ci-setup failed: the code alone.
       - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,6 +169,19 @@ jobs:
           # other slow configs run nightly (properties.yml).
           if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
           scripts/ci/together.sh "${checks[@]}"
+      # Saved from main's pushes only, after the checks downloaded what was missing (docs/ci.md "Caches").
+      - if: runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: ./.github/actions/save-setup
+        with:
+          deps: ${{ steps.setup.outputs.deps }}
+          deps-key: ${{ steps.setup.outputs.deps-key }}
+          deps-path: ${{ steps.setup.outputs.deps-path }}
+      # Whether the pull request leaves alone what the `ci` job runs. If not, or if git can't tell, `ci`
+      # runs all of it, so a change that breaks it is red here and not on the next failed run.
+      - id: same-verdict
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- .github scripts/ci; then echo "same=true" >> "$GITHUB_OUTPUT"; fi
       # `semver` has something to check, and gets a runner, only once a crate has a release.
       - name: Released crates
         id: released
@@ -786,11 +806,25 @@ jobs:
       actions: read
       checks: read # the `failed test` annotations of main's runs
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A green pull request has nothing to report, and everyone waits for this job: it ends here, without a
+      # checkout. The rule for green is result.sh's, and result.test.sh compares the two; whatever this step
+      # doesn't call green goes to result.sh, which gives the verdict.
+      - id: green
+        if: github.event_name == 'pull_request' && needs.static.outputs.same-verdict == 'true'
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          if jq -e 'type == "object" and length > 0 and all(.[]; type == "object" and (.result == "success" or .result == "skipped"))' <<<"$NEEDS" >/dev/null; then
+            echo "green=true" >> "$GITHUB_OUTPUT"
+            echo "ci is green: every job passed or was skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.green.outputs.green != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - run: scripts/ci/result.sh
+      - if: steps.green.outputs.green != 'true'
+        run: scripts/ci/result.sh
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
