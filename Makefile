@@ -1,4 +1,6 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
+ONE_UNIT = "$$(scripts/ci/pinned-binary.sh tinkworks/one-unit)"
+
 .PHONY: check test stress coverage props lint lint-scripts fmt deny unsafe ci hooks watch worktree run serve serve-tls dist docker docker-dev tools release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
@@ -8,7 +10,7 @@ test:             ## run tests with nextest (falls back to cargo test)
 	@command -v cargo-nextest >/dev/null && cargo nextest run || cargo test
 
 stress:           ## tests on an overloaded host on purpose: libtest + nextest under a CPU/fork burner (ARGS="-p crate")
-	scripts/stress.sh $(ARGS)
+	$(ONE_UNIT) test --stress -- $(ARGS)
 
 # Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it. `make coverage`
 # needs cargo-llvm-cov (`make tools`) and `rustup component add llvm-tools-preview`.
@@ -20,8 +22,11 @@ coverage:         ## line coverage under nextest; fails below COVERAGE_FLOOR, wr
 	cargo llvm-cov report --profile ci --summary-only
 
 .PHONY: gates
-gates:            ## fmt check, clippy, deny, tests; low-disk mode on a small VM (scripts/check.sh)
-	scripts/check.sh
+# `one-unit check --low-disk` has a mode of its own, with fewer jobs: ci-setup's settings stay (docs/development.md).
+gates:            ## fmt check, clippy, deny, tests, whatever changed; low-disk mode on a small VM (ARGS=--no-test)
+	eval "$$(scripts/ci/ci-setup.sh host env)" && scripts/ci/ci-setup.sh host status && \
+		{ [ "$$RB_LOW_DISK" != 1 ] || scripts/ci/ci-setup.sh host prune; } && \
+		scripts/ci/ci-setup.sh host preflight && $(ONE_UNIT) check $(ARGS)
 
 lint:
 	cargo clippy --all-targets -- -D warnings
@@ -35,11 +40,26 @@ deny:             ## dependency policy: duplicates, banned crates, advisories, l
 unsafe:           ## unsafe only in the boundary crates repo-rules.toml lists
 	"$$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe
 
-ci:               ## CI's commands, fastest first (coverage, integration, cross-target clippy stay in CI); `scripts/prepush.sh` alone runs only what your change affects
-	scripts/prepush.sh --all
+.PHONY: prepush quick attest
+prepush:          ## before a push: CI's commands for what you changed, fastest first (steps: Cargo.toml; ARGS=--plan lists them)
+	$(ONE_UNIT) prepush $(ARGS)
 
-hooks:            ## pre-push runs scripts/prepush.sh (skip once: git push --no-verify)
-	scripts/install-hooks.sh
+# 125 is "can't tell", never a pass: the quick steps for the whole workspace run instead.
+quick:            ## fmt, then clippy and tests of the crates you changed (not the release-script tests), or of all when that can't tell
+	cargo fmt --all --check
+	cargo metadata --locked --format-version 1 >/dev/null
+	NEXTEST_PROFILE=ci $(ONE_UNIT) affected origin/main --filterset "$$(scripts/ci/release-filter.sh)" || \
+		{ [ $$? = 125 ] && $(ONE_UNIT) prepush --quick; }
+
+attest:           ## run the gate on a clean worktree of HEAD, sign the result and push it to refs/attest (docs/attest.md)
+	cargo run --locked -q -p rb-attest --profile ci -- gate --one-unit $(ONE_UNIT) --publish origin
+
+ci:               ## CI's commands, whatever changed (coverage, integration, cross-target clippy stay in CI)
+	$(ONE_UNIT) prepush --all
+
+hooks:            ## write .githooks/pre-push, which runs `one-unit prepush` (skip once: git push --no-verify)
+	scripts/ci/ci-setup.sh tools install --dir "$$HOME/.local/bin" one-unit
+	"$$HOME/.local/bin/one-unit" hook install --binary "$$HOME/.local/bin/one-unit"
 
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon

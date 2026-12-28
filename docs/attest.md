@@ -7,8 +7,8 @@ is skipped because of it, and main's CI still runs every job after the merge.
 
 ## What is signed
 
-`scripts/prepush.sh --attest` checks out HEAD in a clean worktree under the git directory
-(`.git/rb-attest/worktree`). There it runs the same change-aware plan as the plain gate, then signs
+`make attest` (`rb-attest gate`) checks out HEAD in a clean worktree under the git directory
+(`.git/rb-attest/worktree`). There it runs the same change-aware gate, `one-unit prepush`, then signs
 this statement with an Ed25519 key:
 
 ```text
@@ -28,12 +28,13 @@ To read one: `git show refs/attest/<sha>:attestation`.
 
 ```bash
 cargo run -p rb-attest -- keygen ~/.config/rb-attest/key.pk8   # prints "<public key> <your name>"
-git config rb.attest true      # the pre-push hook (make hooks) now attests and publishes
+make attest                    # check HEAD, sign the result, push it to refs/attest/<sha>
+git push --no-verify           # the gate just ran: the pre-push hook needn't run it again
 ```
 
 The key file is created with mode 0600, and an existing file is never replaced. Use
-`RB_ATTEST_KEY` to point the gate at a different file. Without the hook, run
-`scripts/prepush.sh --attest --publish origin`. The ref is pushed only when the checks pass.
+`RB_ATTEST_KEY` to point the gate at a different file. Attest before you push the branch: PR CI looks for
+the ref once, when its run starts. The ref is pushed only when the checks pass.
 
 Your public key counts only once it is listed in [`ci/attest-signers.txt`](../ci/attest-signers.txt),
 one `<public key hex> <name>` per line. You add it with a PR, which a reviewer checks. That PR changes
@@ -50,19 +51,18 @@ is built from the head alone, as when it had a job of its own (until #167). They
 1. Says **not eligible** and stops for a release PR (`release/*`), or for a PR that changes
    workflows or CI policy: `.github/`, `ci/` (tool pins and the allowlist), `deny.toml`, the
    verifier (`crates/rb-attest`, `scripts/ci/`), how it is built (the root `Cargo.toml`,
-   `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`) or the gate's plan (`scripts/prepush.sh`).
+   `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`); the root `Cargo.toml` also holds the gate's steps.
 2. Says **not attested** and stops when there is no `refs/attest/<head sha>`.
 3. Otherwise it runs `rb-attest verify`. It reads the allowlist from the PR's **base**, so a PR can't
    add its own key. It recomputes the key and tools hash from the head's tree. It requires the
-   checks to cover `scripts/prepush.sh --plan` for this PR's change. The step fails with a warning,
+   checks to cover `one-unit prepush --plan` for this PR's change. The step fails with a warning,
    and the summary says which check failed, when any of these hold (`cross` stays green: the result
    is informational for now):
    - the signer is not listed;
    - the signature doesn't match;
    - the tree or the tool pins differ;
    - the gate reported a failure;
-   - a required check is missing (for example, the gate ran `--quick`, or skipped a step because a
-     tool was not installed).
+   - a required check is missing (for example, the gate skipped a step because a tool was not installed).
 
 ## Limits
 

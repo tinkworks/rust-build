@@ -94,8 +94,8 @@ make stress                 # whole workspace
 make stress ARGS="-p rb-core"
 ```
 
-`scripts/stress.sh` runs the test suite twice under a CPU and fork burner (`stress-ng` when it is
-installed, a shell fallback otherwise):
+`make stress` runs `one-unit test --stress`: the test suite twice under a CPU and fork burner (`stress-ng` when it is
+installed, busy and forking threads otherwise):
 
 1. **One-process libtest**: `cargo test -- --test-threads=<16 × cores>`, the whole binaries, no
    filter. Fork-window flakes (inherited lock or write descriptors) need neighboring tests'

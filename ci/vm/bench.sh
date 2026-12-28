@@ -31,12 +31,13 @@ cross() {
     scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
 }
 start=$(now)
-job static scripts/ci/together.sh fmt 'cargo fmt --all --check' unsafe '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe' \
-  lint 'scripts/lint.sh --require' deny 'cargo deny --locked check' shear 'cargo shear' &
+one_unit=$(cd "$HOME/static/_work/$name/$name" && realpath "$(scripts/ci/pinned-binary.sh tinkworks/one-unit)")
+job static "$one_unit" run --parallel 'fmt=cargo fmt --all --check' 'unsafe="$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe' \
+  'lint=scripts/lint.sh --require' 'deny=cargo deny --locked check' 'shear=cargo shear' &
 job lint lint &
 job cross cross &
 PBT_SEED=20261212 PBT_FAILURE_DIR=none \
-  job test scripts/leak-check.sh cargo nextest run --locked --cargo-profile ci --profile ci &
+  job test "$one_unit" test --leak-check --prefix rb-test- -- --locked --cargo-profile ci --profile ci &
 failed=0
 for _ in 1 2 3 4; do wait -n || failed=1; done
 printf 'all %d.%02d s\n' $((($(now) - start) / 1000000000)) $((($(now) - start) / 10000000 % 100))

@@ -97,7 +97,7 @@ was there.
   entry is missing or hides a read it knows of (from the sources and `ci/runtime-reads.txt`). A project
   made before that check copies `crates/rb-classify/src/ignore.rs` too: `update.sh` doesn't carry it.
 - A change to ignored files alone is still 125: there is no crate to check. Run nothing then, as
-  `scripts/prepush.sh --quick` does. [How many merges get an answer](benchmarks.md#what-a-changed-crates-check-can-answer).
+  `make quick` does. [How many merges get an answer](benchmarks.md#what-a-changed-crates-check-can-answer).
 
 ## 5. Repository settings
 

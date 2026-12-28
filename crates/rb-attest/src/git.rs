@@ -1,7 +1,7 @@
-//! The one git query attestations need: a commit's full tree listing.
+//! git, for attestations: a commit's full tree listing, and the plumbing of the gate.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::{Entry, Error, parse_ls_tree};
 
@@ -18,6 +18,33 @@ pub fn ls_tree(repo: &Path, commit: &str) -> Result<Vec<Entry>, Error> {
         return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
     }
     parse_ls_tree(&String::from_utf8(out.stdout).map_err(|_| fail("a path is not UTF-8".to_owned()))?)
+}
+
+/// Keeps git's variables from `cmd`. A hook runs with `GIT_DIR` set, which would send every git command
+/// below it, in the worktree and in the tests' scratch directories, to the repository of the push.
+pub(crate) fn clear_env(cmd: &mut Command) {
+    for name in ["GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_WORK_TREE"] {
+        cmd.env_remove(name);
+    }
+}
+
+/// What `git <args>` prints in `dir`, trimmed, with `input` on its stdin.
+#[expect(clippy::disallowed_methods, reason = "a few git calls per push, from a CLI")]
+pub(crate) fn output(dir: &Path, args: &[&str], input: Option<&str>) -> Result<String, String> {
+    let fail = |detail: String| format!("git {}: {detail}", args.join(" "));
+    let mut cmd = Command::new("git");
+    clear_env(&mut cmd);
+    cmd.arg("-C").arg(dir).args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut child = cmd.spawn().map_err(|e| fail(e.to_string()))?;
+    if let Some(text) = input {
+        crate::gate::feed(&mut child, text).map_err(|e| fail(e.to_string()))?;
+    }
+    let out = child.wait_with_output().map_err(|e| fail(e.to_string()))?;
+    if !out.status.success() {
+        return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_owned()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Pre-push attestations (docs/attest.md).
 //!
-//! The pre-push gate (`scripts/prepush.sh --attest`) runs the checks in a clean worktree of a
+//! The pre-push gate ([`gate`], `make attest`) runs the checks in a clean worktree of a
 //! commit, then signs a [`Statement`]: the commit's tree key, the checks it ran, a hash of the tool
 //! pins and the result. PR CI recomputes the key and tools hash from the PR's tree and accepts the
 //! [`Attestation`] only if its signer is on the committed allowlist ([`Signers`]), the signature
@@ -10,6 +10,7 @@
 //! A green from this means "the holder of an allowlisted key says these checks passed on exactly
 //! this tree", and no more: main's CI still runs everything after the merge.
 
+pub mod gate;
 pub mod git;
 pub mod key;
 pub mod signers;

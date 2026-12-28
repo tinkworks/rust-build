@@ -35,7 +35,7 @@ bun                    1.4.5     -
 tla2tools              1.7.4     -
 kani-verifier          0.68.0    -
 lock-rules             0.5.5     -
-one-unit               0.3.1     -
+one-unit               0.3.7     -
 release-plan           0.5.0     -
 repo-rules             0.5.3     -
 ci-setup               0.3.11    -

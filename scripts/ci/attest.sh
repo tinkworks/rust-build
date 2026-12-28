@@ -21,10 +21,10 @@ ineligible() {
     case "$path" in
       # What decides what a green means: workflows, CI policy and tool pins, the signer
       # allowlist, the verifier and the gate's plan.
-      .github/* | ci/* | ci-verdict.toml | deny.toml | crates/rb-attest/* | scripts/ci/* | scripts/prepush.sh)
+      .github/* | ci/* | ci-verdict.toml | deny.toml | crates/rb-attest/* | scripts/ci/*)
         echo "it changes $path (workflow or CI policy)"
         return 0 ;;
-      # What decides how the verifier builds and runs, since it is built from the PR's checkout: a
+      # The gate's steps (Cargo.toml), and what decides how the verifier builds and runs, since it is built from the PR's checkout: a
       # `[patch]`, an alias, a target runner or a toolchain path could replace it.
       Cargo.toml | Cargo.lock | .cargo/* | rust-toolchain | rust-toolchain.toml)
         echo "it changes $path (how the verifier is built)"
@@ -50,7 +50,7 @@ fetch() {
     return 0
   fi
   if ! commit="$(gh api "repos/$REPO/git/ref/attest/$HEAD_SHA" --jq .object.sha 2>/dev/null)"; then
-    note "Not attested: no refs/attest/${HEAD_SHA:0:12} (the gate signs with \`scripts/prepush.sh --attest\`)."
+    note "Not attested: no refs/attest/${HEAD_SHA:0:12} (the gate signs with \`make attest\`)."
     echo "verify=false"
     return 0
   fi
@@ -59,14 +59,15 @@ fetch() {
 }
 
 verify() {
-  local required out rc=0
+  local one_unit required out rc=0
   # The allowlist comes from the base, so a PR can't add its own key.
   if ! git show "$BASE_SHA:ci/attest-signers.txt" >"$ATTEST_DIR/signers" 2>/dev/null; then
     note "Rejected: the base has no ci/attest-signers.txt."
     return 1
   fi
   # What the gate must have run: its own plan for this PR's change.
-  required="$(PREPUSH_BASE="$BASE_SHA" scripts/prepush.sh --plan | paste -sd, -)"
+  one_unit="$(scripts/ci/pinned-binary.sh tinkworks/one-unit)"
+  required="$("$one_unit" prepush --plan --base "$BASE_SHA" | paste -sd, -)"
   out="$(cargo run --locked -q -p rb-attest --profile ci -- verify --commit "$HEAD_SHA" \
     --signers "$ATTEST_DIR/signers" --require "$required" --attestation "$ATTEST_DIR/attestation")" || rc=$?
   case "$rc" in

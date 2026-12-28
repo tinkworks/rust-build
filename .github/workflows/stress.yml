@@ -49,6 +49,8 @@ jobs:
         with:
           tool: cargo-nextest
       - run: scripts/ci/ci-setup.sh apt stress-ng
-      - run: scripts/stress.sh
+      - run: |
+          one_unit=$(scripts/ci/pinned-binary.sh tinkworks/one-unit)
+          "$one_unit" test --stress
         env:
           STRESS_TIMEOUT: 20m

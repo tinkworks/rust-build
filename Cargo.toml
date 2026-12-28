@@ -141,6 +141,170 @@ ignore = [
     "web", # strip:web
 ]
 
+# The gate before a push, `one-unit prepush` (`make prepush`, `make hooks`): CI's own commands, cheapest
+# first, stopping at the first failure. A step runs when the change needs one of its `checks`
+# (ci-verdict.toml), and `quick` ones also with `--quick`. A check of CI's `static` job is a step here, or
+# in `CI_ONLY` of crates/rb-classify/src/prepush.rs with its reason. git runs a hook with GIT_DIR set, and a
+# test's `git init` or `commit` in a scratch directory would then write to this repository: a step
+# that runs tests unsets git's variables first.
+[workspace.metadata.one-unit.prepush]
+base = "origin/main"
+verdict = "ci-verdict.toml"
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "fmt"
+run = "cargo fmt --all --check"
+checks = [
+    "cargo",
+]
+quick = true
+
+# strip:desktop begin
+# rustfmt directly (not `cargo fmt`), so the desktop workspace's Rune git dependency isn't fetched.
+[[workspace.metadata.one-unit.prepush.step]]
+name = "fmt-desktop"
+run = "rustfmt --check --edition 2024 desktop/src/main.rs"
+checks = [
+    "desktop",
+]
+quick = true
+# strip:desktop end
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "unsafe"
+run = '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe'
+checks = [
+    "cargo",
+    "desktop", # strip:desktop
+    "unsafe",
+]
+missing = "scripts/ci/pinned-binary.sh tinkworks/repo-rules || [ $? != 2 ]"
+why = "no prebuilt binary for this machine; CI checks it"
+
+# Any file may be under a rule of repo-rules.toml, so no `checks`: every change.
+[[workspace.metadata.one-unit.prepush.step]]
+name = "repo-rules"
+run = "scripts/ci/repo-rules.sh {base}"
+missing = "scripts/ci/pinned-binary.sh tinkworks/repo-rules || [ $? != 2 ]"
+why = "no prebuilt binary for this machine; CI checks it"
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "lock-rules"
+run = "scripts/ci/lock-rules.sh {base}"
+checks = [
+    "deny",
+]
+missing = "scripts/ci/pinned-binary.sh tinkworks/lock-rules || [ $? != 2 ]"
+why = "no prebuilt binary for this machine; CI checks it"
+
+# Only with `--all` (no check has that name): its findings depend on the installed tools' versions.
+[[workspace.metadata.one-unit.prepush.step]]
+name = "lint-scripts"
+run = "unset $(git rev-parse --local-env-vars); scripts/lint.sh"
+checks = [
+    "only-with-all",
+]
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "deny"
+run = "cargo deny --locked check"
+checks = [
+    "deny",
+]
+missing = "cargo deny --version"
+why = "cargo-deny isn't installed: make tools"
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "shear"
+run = "cargo shear"
+checks = [
+    "cargo",
+    "deny",
+]
+missing = "cargo shear --version"
+why = "cargo-shear isn't installed: cargo binstall cargo-shear"
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "clippy"
+run = "cargo clippy --locked --all-targets --profile ci -- -D warnings"
+checks = [
+    "cargo",
+]
+quick = true
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "clippy-all-features"
+run = "cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings"
+checks = [
+    "cargo",
+]
+
+[[workspace.metadata.one-unit.prepush.step]]
+name = "doc"
+run = 'RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features --profile ci'
+checks = [
+    "cargo",
+]
+
+# strip:web begin
+[[workspace.metadata.one-unit.prepush.step]]
+name = "types"
+run = "unset $(git rev-parse --local-env-vars); make types-check"
+checks = [
+    "types",
+]
+# strip:web end
+
+# Without nextest there is no filter: `cargo test` runs the release-script tests too.
+[[workspace.metadata.one-unit.prepush.step]]
+name = "test"
+run = 'unset $(git rev-parse --local-env-vars); if cargo nextest --version >/dev/null 2>&1; then cargo nextest run --locked --cargo-profile ci --profile ci -E "$(scripts/ci/release-filter.sh)"; else cargo test --locked --profile ci; fi'
+checks = [
+    "cargo",
+    "rust",
+]
+quick = true
+
+# The e2e release-script tests, the slowest: only when one of their inputs changed.
+[[workspace.metadata.one-unit.prepush.step]]
+name = "release-tests"
+run = 'unset $(git rev-parse --local-env-vars); cargo nextest run --locked --cargo-profile ci --profile ci -E "not ($(scripts/ci/release-filter.sh))"'
+checks = [
+    "release",
+]
+quick = true
+missing = "cargo nextest --version"
+why = "cargo-nextest isn't installed, so `test` ran them"
+
+# strip:web begin
+[[workspace.metadata.one-unit.prepush.step]]
+name = "web"
+run = "unset $(git rev-parse --local-env-vars); make web-test"
+checks = [
+    "web",
+]
+missing = "bun --version"
+why = "bun isn't installed"
+# strip:web end
+
+# strip:desktop begin
+[[workspace.metadata.one-unit.prepush.step]]
+name = "desktop-clippy"
+run = "cd desktop && cargo clippy --all-targets --profile ci -- -D warnings"
+checks = [
+    "desktop",
+]
+# strip:desktop end
+
+# strip:desktop begin
+[[workspace.metadata.one-unit.prepush.step]]
+name = "desktop-test"
+run = "unset $(git rev-parse --local-env-vars); cd desktop && cargo test --profile ci"
+checks = [
+    "desktop",
+]
+# strip:desktop end
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 # `cfg(loom)`: loom model tests; `cfg(kani)`: Kani proof harnesses (docs/verification.md).

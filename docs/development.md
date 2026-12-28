@@ -121,7 +121,7 @@ processes or sockets run on shared CI runners and on laptops building several wo
   It is often a real bug (work scheduled from a fixed offset bunches up after a late wake-up), and
   loosening the bound would hide it.
 
-`make stress` (`scripts/stress.sh`) runs the suite under a CPU and fork burner, so load-only
+`make stress` (`one-unit test --stress`) runs the suite under a CPU and fork burner, so load-only
 failures show up on purpose (docs/timing-tests.md). CI does not retry a failed test; should a
 retry ever be configured, `scripts/ci/flaky.sh` lists every test that passed only on retry as a
 warning on the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
@@ -409,7 +409,7 @@ under the default `dev` profile: incremental output is 470 MB of the 1.19 GB a t
 in `target/` ([S3](benchmarks.md#sizes)), and every parallel rustc or linker takes its own
 memory. Low-disk mode builds without incremental output or debuginfo, runs fewer jobs, and checks
 free disk before a build starts. After every gate, `target/` holds 629 MB in the mode
-([S6](benchmarks.md#sizes)). In a 4 GiB, 4 CPU, 10 GB box, `scripts/check.sh` passes from a
+([S6](benchmarks.md#sizes)). In a 4 GiB, 4 CPU, 10 GB box, these gates pass from a
 fresh clone with no manual cleanup, peaking at 1.77 GB of memory and using 1.03 GB of disk
 ([S7](benchmarks.md#sizes)).
 
@@ -429,8 +429,8 @@ container, RAM is its cgroup's memory limit when that is lower than the host's. 
   needs 3 GB in the mode and 6 GB otherwise; set `RB_MIN_FREE_GB` to change that.
 
 ```bash
-scripts/check.sh                       # fmt check, clippy, deny, tests, in the mode when it applies
-scripts/check.sh --no-test             # without the tests
+make gates                             # fmt check, clippy, deny, tests, in the mode when it applies
+make gates ARGS=--no-test              # without the tests
 scripts/ci/ci-setup.sh host status      # whether the mode is on, and why
 eval "$(scripts/ci/ci-setup.sh host env)" # the mode's variables in this shell, for plain cargo
 scripts/ci/ci-setup.sh host preflight [GB] # just the free-disk check

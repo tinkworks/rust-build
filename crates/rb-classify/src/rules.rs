@@ -1,5 +1,5 @@
 //! Which CI jobs a change to a path needs, from the path rules in `ci/paths.txt` ([`Rules`]), as
-//! rb-classify's input sets and read audit see them; CI and scripts/prepush.sh read the same
+//! rb-classify's input sets and read audit see them; CI and `one-unit prepush` read the same
 //! rules from `ci-verdict.toml`.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::path::Path;
 pub const PATHS_TXT: &str = "ci/paths.txt";
 
 /// Every check a rule may name (the header of `ci/paths.txt` says what each runs).
-pub const CHECKS: &[&str] = &["cargo", "deny", "desktop", "kani", "loom", "prepush", "release", "rust", "tla", "types", "unsafe", "web"];
+pub const CHECKS: &[&str] = &["cargo", "deny", "desktop", "kani", "loom", "release", "rust", "tla", "types", "unsafe", "web"];
 
 /// One line of `ci/paths.txt`: a pattern and the checks a path it matches needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,7 +286,7 @@ mod tests {
         check("rust=false", &[".github/workflows/audit.yml", ".github/workflows/new.yml"]);
         check("rust=true", &[".github/workflows/release.yml"]);
         check("rust=false", &["scripts/ci/vm.py", "scripts/ci/vm.test.sh", "ci/vm/provision.sh"]);
-        check("rust=false", &["scripts/prepush.sh", ".githooks/pre-push", "Makefile", "repo-rules.toml"]);
+        check("rust=false", &["Makefile", "repo-rules.toml"]);
         check("rust=true", &["scripts/ci/ci-setup.sh"]);
         check("rust=true", &["scripts/release/version.sh"]);
         check("rust=true", &["scripts/ci/vm.py", "crates/rb-core/src/lib.rs"]);
@@ -340,7 +340,6 @@ mod tests {
         check("release=true", &["apps/rb/tests/e2e.rs"]);
         check("release=true", &["crates/rb-testkit/src/lib.rs"]);
         check("release=true", &[".github/workflows/ci.yml"]);
-        check("release=true", &["scripts/leak-check.sh"]);
         check("release=true", &["scripts/ci/release-filter.sh"]);
         check("release=true", &["ci/tools.txt"]);
         check("release=false", &[]);
