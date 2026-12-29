@@ -63,6 +63,8 @@ skip = [
     { crate = "base64@0.22", reason = "axum 0.8 uses 0.22; rcgen's pem uses 0.23" },
     { crate = "getrandom@0.2", reason = "ring 0.17 uses 0.2" },
     { crate = "getrandom@0.3", reason = "rand_core 0.9 (tungstenite via axum) uses 0.3" },
+    # Windows only, and no dependencies of its own. Remove when the others move to 0.101.
+    { crate = "windows-link@0.2", reason = "tokio 1.55 uses 0.101; windows-sys 0.61 and parking_lot_core 0.9 use 0.2" },
     # Remove these six when axum moves to tokio-tungstenite >= 0.30 (sha1 0.11 / rand 0.10).
     { crate = "digest@0.10", reason = "axum 0.8 / tungstenite 0.29 use sha1 0.10; postgres-protocol uses digest 0.11 (feature postgres)" },
     { crate = "block-buffer@0.10", reason = "same as digest@0.10" },

@@ -1451,11 +1451,12 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pgmem"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffcd996bea0fce6a80df3c483ba908b76ac7d054a7116e816f04f69ec1d1bab4"
+checksum = "1fd0949abe6962e6eae95f5ca99bcb841fb171fcba3cd08038be9c7354c7f03c"
 dependencies = [
  "pgmem-exec",
+ "pgmem-ir",
  "pgmem-parse",
  "pgmem-storage",
  "pgmem-types",
@@ -1465,9 +1466,9 @@ dependencies = [
 
 [[package]]
 name = "pgmem-catalog"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddfd9d0e7096c33811a85fe69976dee1879d1d6643edba613df392f2eae58e27"
+checksum = "ed9f79f0ca93bd471af9e34467457c64d3238d50e53b71d51eb18d22bdab0077"
 dependencies = [
  "pgmem-ir",
  "pgmem-types",
@@ -1475,9 +1476,9 @@ dependencies = [
 
 [[package]]
 name = "pgmem-exec"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06bacb2d1bcb0efc57827af2bd70d0297b3875b24311ee068d8f12308b15a2c8"
+checksum = "953c9a5903d0e67b6fa884894fd9bd4c05f717dd49f3d5bb47966e3e6d01b181"
 dependencies = [
  "blowfish",
  "getrandom 0.4.3",
@@ -1488,22 +1489,21 @@ dependencies = [
  "pgmem-storage",
  "pgmem-types",
  "regex",
- "serde_json",
  "sha2",
  "sqlparser",
 ]
 
 [[package]]
 name = "pgmem-ir"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c881792807a7ac98e3521dea0d7bfdeec0422bb352cc4ff9534bd6edacce9b1d"
+checksum = "6bb3148cb38e8293499fa83af03b40dd9ce6692207e9f2faf7a00118459c41d3"
 
 [[package]]
 name = "pgmem-parse"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d588165cb1678e1e80e0b4ad1f0057ddd3b4d579945e674ad81fb5291f299cf"
+checksum = "2f2b4d7a85ed5068bc40f078a1b933337dafe3cf2922f56cd2719e496e96b762"
 dependencies = [
  "pgmem-ir",
  "pgmem-types",
@@ -1512,9 +1512,9 @@ dependencies = [
 
 [[package]]
 name = "pgmem-storage"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "102f3269db7f230ef394ff6f0662a1414ca641bec7f220e7aed9099c938aa0b8"
+checksum = "bb2c31cee9a00823d0dcdd9fde2b3f64bdaa285974e8b5da4374d9c7bc895cc1"
 dependencies = [
  "pgmem-catalog",
  "pgmem-types",
@@ -1522,23 +1522,22 @@ dependencies = [
 
 [[package]]
 name = "pgmem-types"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cca5b31ca91ce8774d3545ed357746cd64ed556f43d97ab7e42a5b11f89f59c1"
+checksum = "d75a7aad1dde208a9318264d232ac132a62985172f130e0c9925b95da0e1a779"
 dependencies = [
  "jiff",
  "num-bigint 0.5.1",
  "num-integer",
  "num-traits",
  "regex",
- "serde_json",
 ]
 
 [[package]]
 name = "pgmem-wire"
-version = "0.2.1"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1cbab0e2f95741b5f976528b2c8527794056284b0c28adf0cdc4a2c666982fb"
+checksum = "c105337cbb1743889ad298a243f405c2fcd148ba3b6400583602ee319a45f189"
 dependencies = [
  "pgmem-exec",
  "pgmem-ir",
@@ -2461,18 +2460,18 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2536,9 +2535,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -2547,7 +2546,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -3090,6 +3089,12 @@ name = "windows-link"
 version = "0.100.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
+
+[[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
 name = "windows-result"
