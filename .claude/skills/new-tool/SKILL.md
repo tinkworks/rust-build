@@ -7,8 +7,8 @@ description: Make a new small Rust command-line tool repository from the rust-bu
 
 `scaffold.py` does the mechanical part: it clones the template, runs `strip.py` and `init.py`, deletes
 everything a one-binary tool doesn't need, and leaves 26 files that build, lint and pass. Its CI runs
-repo-rules and lock-rules from the first commit, and its release workflow release-plan, at the released
-versions this template pins. You do the part that needs judgment: what the tool answers, its code, and its
+repo-rules, lock-rules and nagz (advisory) from the first commit, and its release workflow release-plan, at the
+released versions this template pins. You do the part that needs judgment: what the tool answers, its code, and its
 two documents.
 
 ## 1. Settle what it is
@@ -102,5 +102,5 @@ App's secrets, so the owner does the rest of "Setting up a new tool" first. Then
   at the version the tool's `ci/tools.txt` pins (`add` refuses a tool that pins none, or one below 0.4.9), a release
   of it even in release-plan's own repository, so a release-plan that can't start can still publish its fix.
 - `scripts/template/new-tool-check.sh --build` runs `releases_test.py`, scaffolds a throwaway tool from the
-  current commit, and runs its tests, repo-rules and lock-rules. The `Template` workflow runs it on main, and
+  current commit, and runs its tests, repo-rules, lock-rules and nagz. The `Template` workflow runs it on main, and
   on a PR that changes this skill or `scripts/template/`.
