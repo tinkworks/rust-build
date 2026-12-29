@@ -15,7 +15,7 @@ simee. simee's macOS-only crates gate themselves out on Linux, so this is the Li
 | Option | Result on simee | Stable? | Verdict |
 | --- | --- | --- | --- |
 | Skip `cargo c` before `cargo lint` | Template: after an edit 3.37 s → 1.83 s, clean 47.5 s → 42.9 s (J15) | yes | **Applied** (AGENTS.md, `bump.sh`, `docs/template.md`) |
-| Newer stable toolchain, 1.99.1 → 1.100.1 | Core edit 73.4 s → 61.3 s; clean 394.9 s → 416.0 s (J2, J6) | yes | The template already pins 1.100.1. For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
+| Newer stable toolchain, 1.99.1 → 1.100.1 | Core edit 73.4 s → 61.3 s; clean 394.9 s → 416.0 s (J2, J6) | yes | The template already pins 1.100.1 or later (`rust-toolchain.toml`). For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
 | One integration-test binary per crate | 28 binaries → 1: edit loop 4.95 s → 3.65 s, clean 69.0 s → 58.6 s, `target/debug` 1,436 → 697 MB (J16) | yes | The template already keeps one (`apps/rb/tests/e2e.rs`). For simee: [pull request](https://github.com/auto-mobile-oss/simee/pull/4595) |
 | wild linker | Core edit 72.4 s → 67.1 s, leaf edit 11.5 s → 9.5 s (J3); the template 4.27 s → 4.12 s (J4) | yes | Not applied: inside the spread on the template. For simee: [issue](https://github.com/auto-mobile-oss/simee/issues/4581) |
 | mold 3.0.0 | Slower than rust-lld on simee (78.2 s against 72.4 s, J3); the same on the template, through clang (4.53 s against 4.64 s, ranges overlap, J4) | yes | No |
