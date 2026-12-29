@@ -223,6 +223,9 @@ The examples in [verification.md](verification.md), through `scripts/verify.sh`,
 `time` (real), 3 runs each, after Kani 0.68.0 and the pinned tla2tools.jar were installed. Load
 average 1.1–2.7 during the runs.
 
+V1 and V2 are TLC alone: they are from before `verify.sh` ran tlala after it on each config, so the same commands
+now take tlala's time too.
+
 | Row | Measure | Value | Runs (range) | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
 | V1 | TLC, `JobLease.cfg` (safety, 9,894 distinct states), JVM start included | 1.22 s | 3 (1.19–1.22 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla` |
