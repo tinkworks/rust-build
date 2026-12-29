@@ -45,7 +45,7 @@ describe("FetchApiClient", () => {
 		const api = new FetchApiClient(fetchFn);
 		expect(await api.ready()).toEqual({ httpStatus: 503, body: { status: "shutting_down" } });
 		expect(await api.health()).toEqual({ httpStatus: 200, body: { status: "ok", probes: [] } });
-		expect(api.ready()).rejects.toBeInstanceOf(ApiError);
+		await expect(api.ready()).rejects.toBeInstanceOf(ApiError);
 	});
 
 	test("sends JSON bodies and bearer tokens", async () => {
