@@ -6,6 +6,9 @@
 # Exit 2, can't tell: nothing is red, but a job has no result or one GitHub doesn't document, or NEEDS
 # has no job or isn't a JSON object. A normal run has none of these: the workflow is wrong.
 #
+# ci.yml's `ci` job has the rule for green a second time, in its step `green`, and doesn't run this on a
+# pull request that it calls green. result.test.sh runs both on the same input: change both.
+#
 # On a push to main it also reports which merges this run covers. Main CI never cancels a running
 # run: a push while one runs waits, and a newer push replaces the waiting one, so one run covers
 # every merge since the last finished run. The summary lists that range so a red main can be bisected

@@ -11,7 +11,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   success, so required checks stay green. So does a PR of only workflows and scripts that no Rust
   job runs and no test reads; `static` still lints those and runs the scripts' tests. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
-  formal checks (TLC in `static`, loom in `cross`) on their own files
+  formal checks (tlala in `static`, loom in `cross`) on their own files
   ([verification.md](verification.md#placement)), and `test` runs the e2e release-script tests
   (`changelog_*`, `publish_*`, `release_*`, `set_version_*`) only when their
   inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
@@ -70,7 +70,11 @@ How CI is laid out, what a red main means and how to forward-fix it.
   never `ci` ([Dispatch has its own workflow](#dispatch-has-its-own-workflow)). On main it also writes the coalesced
   range to the run summary: which merges this run covers, what the previous verdict was, and, when
   main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
-  whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)).
+  whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)). Everyone waits for this job
+  after all the others, so on a green pull request it has no checkout and doesn't run `result.sh`
+  ([C36](benchmarks.md#ci-wall-time)): its step `green` asks the same rule of the results, and
+  `result.test.sh` compares the two. `result.sh` judges whatever that step doesn't call green, and every
+  pull request that changes `.github` or `scripts/ci`, so a change that breaks the job shows there.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
@@ -399,6 +403,12 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   ```
 
   **A refused entry**, one that would write outside its paths, is replaced by one whose key ends in `-again`.
+- **The crates' sources for `static`**: `cargo deny` and `cargo shear` read every crate's manifest and
+  license. The entry has the crates' archives and sources, and no `target/`. Two things stay out, so each run
+  downloads them: the registry's index, because `cargo deny` reads from it which versions are yanked and never
+  refreshes one it finds; and git dependencies, because a cached one would hide that it is gone
+  upstream. It is keyed and saved like the dependencies above, and also grows after a `partial`, with the
+  sources of crates no longer used.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
   rebuilt all of them (benchmarks C6). `scripts/ci/ci-setup.sh workspace-cache pack` takes the members' unit
   directories (`build/<package>/<hash>/` since cargo 1.100, #273) from every profile directory

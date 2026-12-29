@@ -82,16 +82,23 @@ jobs:
     timeout-minutes: 5
     outputs:
       released: ${{ steps.released.outputs.crates }}
+      same-verdict: ${{ steps.same-verdict.outputs.same }}
     steps:
       # The code, the toolchain and the dependencies, at the same time (docs/ci.md, "Getting a job ready").
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
-          skip: deps
+          # What `cargo deny` and `cargo shear` read: every crate's source, unpacked. Nothing is built.
+          # Never ~/.cargo/registry/index: `cargo deny` reads there which versions are yanked and doesn't
+          # refresh it, so a cached one would hide a yank. Nor ~/.cargo/git: a cached checkout would hide
+          # that a git dependency is gone upstream.
+          deps-path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
       # In a VM of the pool, or when ci-setup failed: the code alone.
       - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,7 +129,7 @@ jobs:
         run: |
           list=$(scripts/ci/ci-setup.sh tools install-missing shellcheck typos zizmor cargo-deny cargo-shear)
           echo "list=$list" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
@@ -131,6 +138,30 @@ jobs:
       # The required check must always report on pull requests and merge queue entries. `cache-prune`
       # is deliberately outside `ci`'s verdict: a failed prune doesn't judge the merge.
       - run: ci-verdict workflows --outside ci.yml:cache-prune
+      # Advisory: clippy's lints without compiling, for what the change adds. The clippy step decides: nagz also reads code
+      # that clippy's build leaves out. This step never fails the job, also when nagz can't be downloaded.
+      - name: nagz (advisory)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          code=0
+          nagz=$(scripts/ci/pinned-binary.sh tinkworks/nagz) || code=$?
+          if [[ $code != 0 ]]; then
+            echo "::warning title=nagz::nothing was checked: the pinned binary wasn't fetched (exit $code; 3: the download failed)"
+            exit 0
+          fi
+          "$nagz" . -D warnings --base HEAD^1 >"$RUNNER_TEMP/nagz.txt" 2>&1 || code=$?
+          # The output has file names and code of the pull request: none of it is a command to the runner.
+          token=$(uuidgen)
+          echo "::stop-commands::$token"
+          cat "$RUNNER_TEMP/nagz.txt"
+          printf '\n::%s::\n' "$token"
+          case $code in
+            0) ;;
+            1) echo "::warning title=nagz::it found something in this change; this step's log has it, and names any file it couldn't check" ;;
+            *) echo "::warning title=nagz::exit $code: it couldn't check everything; this step's log says what" ;;
+          esac
       - name: Checks
         env:
           TLA: ${{ steps.changes.outputs.tla }}
@@ -157,11 +188,24 @@ jobs:
           # Unused dependencies, from the manifests and sources. A false positive goes in
           # [package.metadata.cargo-shear] ignored = [...], with a reason.
           checks+=(shear 'cargo shear')
-          # TLC on the TLA+ safety configs when a spec changed (docs/verification.md). The runner
-          # image has Java; the pinned tla2tools.jar is downloaded and checksummed. The liveness and
-          # other slow configs run nightly (properties.yml).
+          # tlala on the TLA+ safety configs when a spec changed (docs/verification.md); the pinned
+          # binary is downloaded and checksummed. The liveness and other slow configs run nightly
+          # (properties.yml).
           if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
           scripts/ci/together.sh "${checks[@]}"
+      # Saved from main's pushes only, after the checks downloaded what was missing (docs/ci.md "Caches").
+      - if: runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: ./.github/actions/save-setup
+        with:
+          deps: ${{ steps.setup.outputs.deps }}
+          deps-key: ${{ steps.setup.outputs.deps-key }}
+          deps-path: ${{ steps.setup.outputs.deps-path }}
+      # Whether the pull request leaves alone what the `ci` job runs. If not, or if git can't tell, `ci`
+      # runs all of it, so a change that breaks it is red here and not on the next failed run.
+      - id: same-verdict
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- .github scripts/ci; then echo "same=true" >> "$GITHUB_OUTPUT"; fi
       # `semver` has something to check, and gets a runner, only once a crate has a release.
       - name: Released crates
         id: released
@@ -182,7 +226,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -270,7 +314,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -418,7 +462,7 @@ jobs:
           list=$(scripts/ci/ci-setup.sh tools install-action cargo-hack)
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
@@ -470,7 +514,7 @@ jobs:
           list=$(scripts/ci/ci-setup.sh tools install-action cargo-semver-checks)
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       - name: No accidental breaking change
@@ -492,7 +536,7 @@ jobs:
       - id: setup
         if: runner.environment == 'github-hosted'
         continue-on-error: true
-        uses: tinkworks/ci-setup@2a6b7100e5c26a17d59651057971e8134a2df5d0 # v0.3.11
+        uses: tinkworks/ci-setup@942d9da9bed2000b5e47b93f2f5128263db4f200 # v0.3.12
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
@@ -534,7 +578,7 @@ jobs:
           list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Property and model tests (tear-pbt) run at a fixed seed here, so a PR's result is
@@ -632,7 +676,7 @@ jobs:
           list=$(scripts/ci/ci-setup.sh tools install-action cargo-nextest)
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       # Builds the `rb` binary too, for the certificate below.
@@ -704,7 +748,7 @@ jobs:
           list=$(scripts/ci/ci-setup.sh tools install-action cargo-llvm-cov cargo-nextest)
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
@@ -786,11 +830,25 @@ jobs:
       actions: read
       checks: read # the `failed test` annotations of main's runs
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A green pull request has nothing to report, and everyone waits for this job: it ends here, without a
+      # checkout. The rule for green is result.sh's, and result.test.sh compares the two; whatever this step
+      # doesn't call green goes to result.sh, which gives the verdict.
+      - id: green
+        if: github.event_name == 'pull_request' && needs.static.outputs.same-verdict == 'true'
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          if jq -e 'type == "object" and length > 0 and all(.[]; type == "object" and (.result == "success" or .result == "skipped"))' <<<"$NEEDS" >/dev/null; then
+            echo "green=true" >> "$GITHUB_OUTPUT"
+            echo "ci is green: every job passed or was skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.green.outputs.green != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - run: scripts/ci/result.sh
+      - if: steps.green.outputs.green != 'true'
+        run: scripts/ci/result.sh
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}

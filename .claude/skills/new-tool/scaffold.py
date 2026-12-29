@@ -31,9 +31,9 @@ KEEP = (
     "rustfmt.toml",
     "scripts/ci/pinned-binary.sh",
 )
-# The released tools a new tool runs from its first commit, pinned in its ci/tools.txt: lock-rules and
-# repo-rules in CI, release-plan in release.yml.
-PINNED = ("lock-rules", "release-plan", "repo-rules")
+# The released tools a new tool runs from its first commit, pinned in its ci/tools.txt: lock-rules,
+# nagz (advisory) and repo-rules in CI, release-plan in release.yml.
+PINNED = ("lock-rules", "nagz", "release-plan", "repo-rules")
 
 
 def run(*cmd, cwd):
