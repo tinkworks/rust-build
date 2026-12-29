@@ -3,7 +3,7 @@ name = "rb-desktop"
 description = "Rune desktop control panel for rust-build: health, traffic, load tests, WebSocket ping, embedded server."
 version = "0.1.1"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "FSL-1.1-ALv2"
 publish = false
 
