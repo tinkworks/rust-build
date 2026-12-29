@@ -1,5 +1,5 @@
 # ci-verdict settings for rust-build (tinkworks/ci-verdict 0.4.3). CI's jobs ask for only the
-# checks they run, and `scripts/prepush.sh` asks the same file for its local steps.
+# checks they run, and `one-unit prepush` asks the same file for its local steps.
 strict = true
 
 # Jobs that read ci.yml themselves: every edit of the workflow is an input of theirs.
@@ -82,7 +82,6 @@ paths = [
     "scripts/ci/vm-tools.sh",
     "scripts/cloud-env-setup.sh",
     "scripts/cross-clippy.sh",
-    "scripts/leak-check.sh",
     "scripts/release/**",
     "scripts/stub-cc.sh",
     "scripts/verify.sh",
@@ -107,7 +106,6 @@ paths = [
     "crates/rb-testkit/**",
     "rust-toolchain.toml",
     "scripts/ci/release-filter.sh",
-    "scripts/leak-check.sh",
     "scripts/release/**",
 ]
 
@@ -209,16 +207,6 @@ paths = [
 [check.unsafe]
 paths = [
     "repo-rules.toml",
-]
-
-[check.prepush]
-paths = [
-    ".githooks/**",
-    "ci/paths.txt",
-    "ci-verdict.toml",
-    "scripts/install-hooks.sh",
-    "scripts/prepush.sh",
-    "scripts/prepush.test.sh",
 ]
 
 # Jobs `explain` may rerun, with the job-level environment they set. docs/ci.md, "Why main is red".

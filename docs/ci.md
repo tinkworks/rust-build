@@ -6,7 +6,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
 - **Pull requests** get fast feedback. A PR's newer push cancels its older run. Each Rust job
   decides as its first step whether the PR touched anything Rust can see
-  (`scripts/ci/verdict.sh plan`, from the rules in `ci-verdict.toml`, which `scripts/prepush.sh`
+  (`scripts/ci/verdict.sh plan`, from the rules in `ci-verdict.toml`, which `one-unit prepush`
   reads too); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. So does a PR of only workflows and scripts that no Rust
   job runs and no test reads; `static` still lints those and runs the scripts' tests. The decision is a step, not a separate `changes` job: a
@@ -15,10 +15,10 @@ How CI is laid out, what a red main means and how to forward-fix it.
   ([verification.md](verification.md#placement)), and `test` runs the e2e release-script tests
   (`changelog_*`, `publish_*`, `release_*`, `set_version_*`) only when their
   inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
-  `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/ci-setup.sh`, `ci/tools.txt`) (benchmarks L18).
+  `test` runs them with (`scripts/ci/ci-setup.sh`, `ci/tools.txt`) (benchmarks L18).
   The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
-  The filter is one line, `scripts/ci/release-filter.sh`, and `scripts/prepush.sh` applies it to
-  its own test run on the same rule (not with `--all`); a bare `cargo t` runs them all.
+  The filter is one line, `scripts/ci/release-filter.sh`, and the gate before a push
+  (`one-unit prepush`) splits its tests by it: the step `release-tests` runs on the same rule; a bare `cargo t` runs them all.
   A test takes one of those names only if it runs a release script (an e2e test checks it).
   `crates/rb-classify` still holds `ci/paths.txt` for its input sets and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
@@ -40,7 +40,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
   every harness (at a commit from before 2026-12-13 it runs none).
 - **Bazel**: the `bazel` workflow runs tests and clippy on grotz as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
-- **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets the
+- **Attestations**: a PR whose head the pre-push gate signed (`make attest`) gets the
   signature verified by the first steps of `cross`. For now they only report; they never turn `cross`
   red, and no job is skipped on their account ([attest.md](attest.md)).
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
@@ -51,7 +51,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   ([The hourly sample](#the-hourly-sample)).
 - **`static`** is every check that builds nothing: formatting, `unsafe`, the written rules, workflows,
   shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
-  time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
+  time on one runner (`one-unit run --parallel`), each with its own output and its own error, and all
   of them finish even when one fails. They share a job because every job waits for a runner: a pull
   request uses five (`static`, `lint`, `cross`, `test`, `ci`).
 - **`cross`** lints the macOS and Windows code, runs the loom tests and verifies a pull request's
@@ -152,7 +152,7 @@ file's blocks at the merge commit and its base. `test` takes every edit, since t
 file (`workflow_readers` in `ci-verdict.toml`). Anything it can't place makes the edit an input of
 every job: a change outside the jobs (`on:`, `env:`, `concurrency:`), a YAML anchor or alias
 anywhere, a job key it doesn't read. So does any run that isn't a pull request's job of `ci.yml`
-(another workflow, `scripts/prepush.sh`). To keep conflicts on the file rare: one block per job, no
+(another workflow, `one-unit prepush`). To keep conflicts on the file rare: one block per job, no
 anchors, and a new step or comment inside the job it belongs to.
 
 ## Main is red: forward-fix

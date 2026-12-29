@@ -223,35 +223,36 @@ cargo c        # alias: check --all-targets — no codegen, no link
 cargo t        # alias: nextest run
 cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
-scripts/prepush.sh  # before pushing: CI's commands for what you changed, fastest first
-make hooks     # run scripts/prepush.sh as the pre-push hook (skip once: git push --no-verify)
-make ci        # scripts/prepush.sh --all: every step, whatever changed
+make prepush   # before pushing: CI's commands for what you changed, fastest first
+make quick     # fmt, then clippy and tests of only the crates you changed
+make hooks     # run the same gate as the pre-push hook (skip once: git push --no-verify)
+make ci        # every step, whatever changed
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
 scripts/cloud-env-setup.sh    # fresh VM or agent: toolchain + CI's tools, warm caches
 make worktree NAME=my-branch  # new worktree beside this checkout (docs/development.md)
 ```
 
-`scripts/prepush.sh` looks at what differs from `origin/main` (commits since the merge-base,
+`make prepush` runs `one-unit prepush`, whose steps are in the root `Cargo.toml`
+(`[workspace.metadata.one-unit.prepush]`). It looks at what differs from `origin/main` (commits since the merge-base,
 uncommitted and untracked files) and runs only the CI commands that change can break: formatting
 and the unsafe-boundary check, then `cargo shear`, clippy (default and `--all-features`), docs and
 tests, plus `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed. Tests also run for
 the files they read, such as this one. It prints a `start` line before each step and its wall time
-after, stops at the first failure with that step's output and a `rerun:` command, and ends with the
-slowest steps. `--quick` keeps fmt, clippy and tests, and runs `one-unit affected` first: clippy for
-the changed crates and their users, tests for the changed crates. Clippy and tests of the whole
-workspace run only when it can't tell. When the release-script tests are left out, it leaves them out
-too and runs the tests under nextest with CI's profile; otherwise it runs them under `cargo test`, so
-a leaked or hung test is not caught as nextest would. `--plan` lists the steps without running them.
+after, and stops at the first failure with that step's output and a `rerun:` command.
+`make prepush ARGS=--plan` lists the steps without running them.
+`make quick` checks formatting and runs `one-unit affected`: clippy for the changed crates and their
+users, tests for the changed crates, but never the release-script tests. When it can't tell, the quick
+steps of the gate (fmt, clippy and tests) run for the whole workspace instead.
 <!-- strip:web begin -->
 It adds the ts-rs drift check when a DTO crate changed, and `make web-test` for `web/`.
 <!-- strip:web end -->
 <!-- strip:desktop begin -->
 A change in `desktop/` runs that workspace's format check, clippy and tests.
 <!-- strip:desktop end -->
-`scripts/lint.sh` (workflows, shell, spelling) runs only with `--all`. Coverage, the Postgres/Valkey
+`scripts/lint.sh` (workflows, shell, spelling) runs only with `make ci`. Coverage, the Postgres/Valkey
 integration tests, per-feature builds, cross-target clippy, the semver check, the formal
 checks (`scripts/verify.sh`) and the jobs of the other workflows are left to CI.
-`scripts/check.sh` is the simpler gate: fmt, clippy, deny and tests whatever changed, in low-disk
+`make gates` is the simpler gate: fmt, clippy, deny and tests whatever changed, in low-disk
 mode on a small VM.
 
 What makes it fast, and why:

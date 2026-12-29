@@ -4,21 +4,24 @@
 //!   rb-attest key [--commit C]
 //!   rb-attest sign --key-file F --checks a,b --result pass|fail [--commit C]
 //!   rb-attest verify --signers FILE --require a,b [--commit C] [--attestation FILE]
+//!   rb-attest gate --one-unit BINARY [--key-file F] [--publish REMOTE]
 //!
 //! Run inside the repository. `--commit` defaults to HEAD; `--attestation` to stdin.
-//! Exit: 0 ok or verified, 1 rejected, 2 usage or I/O error.
+//! `gate` takes its key from `--key-file`, else `$RB_ATTEST_KEY`, else `~/.config/rb-attest/key.pk8`.
+//! Exit: 0 ok or verified, 1 rejected or a failed gate, 2 usage or I/O error.
 
 use std::io::{Read as _, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rb_attest::{Attestation, Signers, Statement, git, hex, public_key, statement::parse_checks, tools_hash, tree_key};
+use rb_attest::{Attestation, Signers, Statement, gate, git, hex, public_key, statement::parse_checks, tools_hash, tree_key};
 
 const USAGE: &str = "usage:
   rb-attest keygen KEYFILE
   rb-attest key [--commit C]
   rb-attest sign --key-file F --checks a,b --result pass|fail [--commit C]
-  rb-attest verify --signers FILE --require a,b [--commit C] [--attestation FILE]";
+  rb-attest verify --signers FILE --require a,b [--commit C] [--attestation FILE]
+  rb-attest gate --one-unit BINARY [--key-file F] [--publish REMOTE]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -100,6 +103,25 @@ fn run(args: &[String], repo: &Path, out: &mut impl Write) -> Result<ExitCode, S
                 }
             }
         }
+        "gate" => {
+            let o = Opts::parse(rest, &["one-unit", "key-file", "publish"])?;
+            let key_file = match o.get("key-file") {
+                Some(path) => path.into(),
+                None => default_key(std::env::var_os("RB_ATTEST_KEY"), std::env::home_dir())?,
+            };
+            let key = std::fs::read(&key_file)
+                .map_err(|e| format!("the gate needs a signing key at {} (RB_ATTEST_KEY): {e}; see docs/attest.md", key_file.display()))?;
+            let one_unit = Path::new(o.need("one-unit")?);
+            let done = gate::run(repo, &gate::Gate { one_unit, key: &key, publish: o.get("publish") })?;
+            let (commit, checks) = (&done.commit, done.checks.join(","));
+            let result = if done.pass { "pass" } else { "fail" };
+            if done.checks.is_empty() {
+                writeln!(out, "no check ran: nothing to attest").map_err(io)?;
+            } else {
+                writeln!(out, "attested {result} ({checks}): refs/attest/{commit}").map_err(io)?;
+            }
+            Ok(if done.pass { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
         "-h" | "--help" | "help" => {
             writeln!(out, "{USAGE}").map_err(io)?;
             Ok(ExitCode::SUCCESS)
@@ -136,6 +158,14 @@ impl Opts {
     }
 }
 
+/// The gate's key when no option names one: `from_env`, else the documented place in `home`.
+fn default_key(from_env: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(path) = from_env.filter(|p| !p.is_empty()) {
+        return Ok(path.into());
+    }
+    home.map(|h| h.join(".config/rb-attest/key.pk8")).ok_or_else(|| "no home directory: name the key with --key-file".to_owned())
+}
+
 /// Writes a new file only its owner can read (on Unix); refuses to replace an existing one.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
@@ -162,6 +192,16 @@ mod tests {
         assert!(Opts::parse(&s(&["--nope", "x"]), &["commit"]).is_err());
         assert!(Opts::parse(&s(&["--commit"]), &["commit"]).is_err());
         assert!(Opts::parse(&s(&["--commit", "a", "--commit", "b"]), &["commit"]).is_err());
+    }
+
+    #[test]
+    fn the_gates_key_comes_from_the_environment_or_home() {
+        let home = || Some(PathBuf::from("/h"));
+        assert_eq!(default_key(Some("/k".into()), home()), Ok("/k".into()));
+        assert_eq!(default_key(Some("".into()), home()), Ok("/h/.config/rb-attest/key.pk8".into()));
+        assert!(default_key(None, None).is_err());
+        let missing = run(&s(&["gate", "--one-unit", "x", "--key-file", "/no/such/key"]), Path::new("."), &mut Vec::new());
+        assert!(missing.is_err_and(|e| e.contains("needs a signing key")));
     }
 
     #[expect(clippy::disallowed_methods, reason = "the test builds a real repository")]

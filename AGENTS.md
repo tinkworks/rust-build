@@ -43,7 +43,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
   a hand-made temp dir (clippy disallows `std::env::temp_dir`) or a trailing `remove_dir_all`.
   A stand-in script ends in `exec`; a child that may start its own uses
-  `rb_testkit::spawn_group` (group killed on drop). CI runs tests under `scripts/leak-check.sh`,
+  `rb_testkit::spawn_group` (group killed on drop). CI runs tests under `one-unit test --leak-check`,
   which fails on a leftover `rb-test-*` dir or process.
 - Platform code: gate the glue, never the logic. Logic builds on every host so Linux CI tests
   it; only thin FFI/OS glue sits behind `cfg`, with a stub elsewhere that returns a typed
@@ -123,7 +123,7 @@ make web-e2e                 # web: Playwright + axe against rb serve --features
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
-After any change: `cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
+After any change: `cargo lint && cargo t`. Before pushing: `make prepush`.
 
 ## Unsafe boundaries
 
@@ -151,6 +151,6 @@ Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boun
 - `web/` — TypeScript SPA (bun 1.4.5): `src/routes/` (TanStack file routes), `src/api/` (client behind
   an `ApiClient` interface; `gen/` is ts-rs output, never hand-edited), `src/components/ui/` (vendored
   shadcn, `-b radix`), `test/` (bun:test + fakes), `e2e/` (Playwright + axe against `rb serve`).
-- `scripts/prepush.sh` — the pre-push gate: CI's commands for what changed (hook: `make hooks`).
+- `[workspace.metadata.one-unit.prepush]` in `Cargo.toml` — the pre-push gate's steps: CI's commands for what changed (`make prepush`; hook: `make hooks`).
 - `fuzz/` — cargo-fuzz targets for the network parsers: own workspace, pinned nightly (docs/fuzzing.md).
 - `desktop/` — Rune app: `backend.rs` (network on a shared tokio runtime), `view.rs`, `main.rs` (state, actions, poll, tests).

@@ -25,7 +25,7 @@ tear-pbt.workspace = true
 workspace = true
 
 # What the tests read outside this crate (ci/runtime-reads.txt), so `one-unit affected`
-# (scripts/prepush.sh --quick) tests this crate when one of them changes: the path rules and
+# (`make quick`) tests this crate when one of them changes: the path rules and
 # the scripts CI's Rust jobs run, and every Rust source the read audit scans.
 [package.metadata.one-unit]
 reads = [

@@ -15,6 +15,8 @@ pub mod event;
 pub mod git;
 #[cfg(test)]
 mod ignore;
+#[cfg(test)]
+mod prepush;
 pub mod reads;
 pub mod rules;
 pub mod trace;

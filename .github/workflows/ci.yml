@@ -73,7 +73,7 @@ jobs:
           export RELEASE_PLAN
           bash scripts/release/scope.sh "$merge^1" "$merge" | tee -a "$GITHUB_OUTPUT"
 
-  # Everything that builds nothing, at the same time on one runner (scripts/ci/together.sh): seconds.
+  # Everything that builds nothing, at the same time on one runner (`one-unit run --parallel`): seconds.
   # One job, because each job of a pull request waits for a runner of its own.
   static:
     needs: scope
@@ -142,33 +142,34 @@ jobs:
         env:
           TLA: ${{ steps.changes.outputs.tla }}
         run: |
-          checks=(fmt 'cargo fmt --all --check')
+          checks=('fmt=cargo fmt --all --check')
           # strip:desktop begin
           # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
-          checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
+          checks+=('fmt-desktop=rustfmt --check --edition 2024 desktop/src/main.rs')
           # strip:desktop end
           # `unsafe` only in the boundary crates repo-rules.toml lists, under their lints (docs/unsafe-boundaries.md).
           # shellcheck disable=SC2016 # the command is expanded by the check's own shell
-          checks+=(unsafe '"$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe')
+          checks+=('unsafe="$(scripts/ci/pinned-binary.sh tinkworks/repo-rules)" check --rule unsafe')
           # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
-          checks+=(repo-rules scripts/ci/repo-rules.sh)
+          checks+=(repo-rules=scripts/ci/repo-rules.sh)
           # What the change did to Cargo.lock, with a pinned binary.
-          checks+=(lock-rules scripts/ci/lock-rules.sh)
+          checks+=(lock-rules=scripts/ci/lock-rules.sh)
           # Workflows, shell scripts and their tests, spelling, workflow security.
           for check in actionlint shellcheck typos zizmor scripts; do
-            checks+=("$check" "scripts/lint.sh --require $check")
+            checks+=("$check=scripts/lint.sh --require $check")
           done
           # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec
           # advisories, licenses, sources. Reads Cargo.lock only.
-          checks+=(deny 'cargo deny --locked check')
+          checks+=('deny=cargo deny --locked check')
           # Unused dependencies, from the manifests and sources. A false positive goes in
           # [package.metadata.cargo-shear] ignored = [...], with a reason.
-          checks+=(shear 'cargo shear')
+          checks+=('shear=cargo shear')
           # TLC on the TLA+ safety configs when a spec changed (docs/verification.md). The runner
           # image has Java; the pinned tla2tools.jar is downloaded and checksummed. The liveness and
           # other slow configs run nightly (properties.yml).
-          if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
-          scripts/ci/together.sh "${checks[@]}"
+          if [[ "$TLA" == true ]]; then checks+=('tla=scripts/verify.sh --require tla'); fi
+          one_unit=$(scripts/ci/pinned-binary.sh tinkworks/one-unit)
+          "$one_unit" run --parallel "${checks[@]}"
       # Saved from main's pushes only, after the checks downloaded what was missing (docs/ci.md "Caches").
       - if: runner.environment == 'github-hosted' && github.event_name == 'push'
         uses: ./.github/actions/save-setup
@@ -559,13 +560,13 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       # Property and model tests (tear-pbt) run at a fixed seed here, so a PR's result is
       # reproducible; the nightly Properties workflow searches with random seeds.
-      # Under scripts/leak-check.sh: the run fails if it leaves an `rb-test-*` directory
+      # Under `one-unit test --leak-check`: the run fails if it leaves an `rb-test-*` directory
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       # The e2e release-script tests, the slowest, run on a pull request only when something they
       # read changed (`release` in ci-verdict.toml); main runs them all. A new one takes a name the
       # filter in scripts/ci/release-filter.sh matches (apps/rb/tests/e2e.rs says which).
-      # scripts/prepush.sh skips them with the same filter.
+      # `one-unit prepush` skips them with the same filter (Cargo.toml).
       - if: steps.changes.outputs.rust == 'true'
         run: |
           filter=()
@@ -573,7 +574,8 @@ jobs:
             skip=$(scripts/ci/release-filter.sh)
             filter=(-E "$skip")
           fi
-          scripts/leak-check.sh scripts/ci/ci-setup.sh recover -- cargo nextest run --locked --cargo-profile ci --profile ci "${filter[@]}"
+          one_unit=$(scripts/ci/pinned-binary.sh tinkworks/one-unit)
+          scripts/ci/ci-setup.sh recover -- "$one_unit" test --leak-check --prefix rb-test- -- --locked --cargo-profile ci --profile ci "${filter[@]}"
         env:
           RELEASE: ${{ steps.changes.outputs.release }}
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").

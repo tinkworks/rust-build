@@ -53,8 +53,13 @@ for c in "${checks[@]}"; do
     # All at once: each works in a temporary directory of its own.
     scripts)
       tests=()
-      for t in scripts/*.test.sh scripts/*/*.test.sh; do tests+=("${t#scripts/}" "$t"); done
-      run scripts bash env -u GITHUB_ACTIONS scripts/ci/together.sh "${tests[@]}"
+      for t in scripts/*.test.sh scripts/*/*.test.sh; do tests+=("${t#scripts/}=$t"); done
+      # No binary (exit 1, 2 or 3 of pinned-binary.sh, which says why) fails the check: nothing ran.
+      if one_unit=$(scripts/ci/pinned-binary.sh tinkworks/one-unit); then
+        run scripts bash env -u GITHUB_ACTIONS "$one_unit" run --parallel "${tests[@]}"
+      else
+        failed+=(scripts)
+      fi
       ;;
     *)
       echo "unknown check: $c" >&2

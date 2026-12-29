@@ -74,7 +74,7 @@ rb-testkit.workspace = true
 # scripts/release/package-cli.sh (`rb-<ver>-<target>/rb`, no `v` in the archive name);
 # `release-plan binstall` checks them against every release's archives.
 # What the tests read outside this crate (ci/runtime-reads.txt and e2e's repo_file reads), so
-# `one-unit affected` (scripts/prepush.sh --quick) tests this crate when one of them changes: the
+# `one-unit affected` (`make quick`) tests this crate when one of them changes: the
 # documents and tables e2e checks against the code, the release scripts, every crate's sources and
 # every Cargo.toml (the license test).
 [package.metadata.one-unit]
@@ -93,7 +93,6 @@ reads = [
     "../../docs/benchmarks.md",
     "../../fuzz/Cargo.toml", # strip:fuzz
     "../../scripts/ci/release-filter.sh",
-    "../../scripts/leak-check.sh",
     "../../scripts/release",
     "../../tools",
 ]

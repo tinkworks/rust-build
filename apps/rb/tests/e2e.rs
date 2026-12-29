@@ -1558,7 +1558,7 @@ fn readme_cannot_link_a_missing_section() {
     check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
 }
 
-/// The name prefixes CI's `test` job and scripts/prepush.sh skip when a change touches none of the
+/// The name prefixes CI's `test` job and `one-unit prepush` skip when a change touches none of the
 /// release tests' inputs (`release` in ci-verdict.toml; the filter is scripts/ci/release-filter.sh).
 const RELEASE_TEST_PREFIXES: &[&str] = &["changelog_", "publish_", "release_", "set_version_"];
 
@@ -1611,8 +1611,8 @@ fn only_release_script_tests_take_a_name_the_pull_request_filter_skips() {
     let filter_script = repo_file("scripts/ci/release-filter.sh");
     let filter = format!("test(/^({})/)", RELEASE_TEST_PREFIXES.join("|"));
     assert!(filter_script.contains(&filter), "release-filter.sh no longer matches RELEASE_TEST_PREFIXES ({filter})");
-    // CI takes the filter from there and writes none of its own (scripts/prepush.test.sh checks
-    // the same of prepush.sh).
+    // CI takes the filter from there and writes none of its own (rb-classify checks the
+    // same of Cargo.toml's prepush steps).
     let ci = repo_file(".github/workflows/ci.yml");
     assert!(ci.contains("scripts/ci/release-filter.sh"), "ci.yml no longer takes the release-test filter from release-filter.sh");
     assert!(!ci.contains("test(/^("), "ci.yml spells out a release-test filter of its own: take it from release-filter.sh");
@@ -1630,7 +1630,7 @@ fn a_test_named_like_a_release_test_without_the_harness_is_found() {
 
 // The release scripts (set-version.sh, notes.sh, package-cli.sh), with a release-plan stand-in
 // where they call it, run against throwaway workspaces: no network.
-// CI's `test` job and scripts/prepush.sh skip the tests named `changelog_`, `publish_`,
+// CI's `test` job and `one-unit prepush` skip the tests named `changelog_`, `publish_`,
 // `release_` and `set_version_` when a change touches none of their inputs (`release` in
 // ci-verdict.toml): a release-script test takes one of those names, and no other test does.
 /// A fresh directory for one test, removed when it drops, on a failed assertion too (rb-testkit).
@@ -1998,54 +1998,4 @@ fn notes_cover_the_commit_and_what_it_leaves_out() {
     assert!(out.starts_with("Released from a commit further behind main than usual: a security fix\n\n### Fixed\n"), "{out}");
     let (released, left_out) = out.split_once("\n## Not in this release\n").expect("the merges left out");
     assert!(!released.contains("a later merge") && left_out.contains("\n- a later merge ("), "{out}");
-}
-
-/// `scripts/leak-check.sh <cmd>` with its own temp dir, so the entries these checks plant never
-/// reach the real one and other tests' scratch dirs never count.
-#[cfg(target_os = "linux")]
-fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
-    leak_check_in(tmp, tmp, script)
-}
-
-/// `leak_check` with `dirs` as the directory it searches and `tmp` as the command's `TMPDIR`.
-#[cfg(target_os = "linux")]
-fn leak_check_in(tmp: &std::path::Path, dirs: &std::path::Path, script: &str) -> (Option<i32>, String) {
-    let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
-        .args(["sh", "-c", script])
-        .env("TMPDIR", tmp)
-        .env("LEAK_CHECK_DIRS", dirs)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("run leak-check.sh");
-    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
-    let tmp = scratch("leak-check");
-    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-made-and-removed\"; rmdir \"$TMPDIR/rb-test-made-and-removed\"");
-    assert_eq!(code, Some(0), "{err}");
-
-    let (code, err) = leak_check(&tmp, "exit 7");
-    assert_eq!(code, Some(7), "the command's own failure wins: {err}");
-
-    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
-    assert_eq!(code, Some(3), "{err}");
-    assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
-
-    // A directory given as a symlink is searched too: macOS's /tmp is one (-> private/tmp).
-    let real = tmp.join("real");
-    let link = tmp.join("link");
-    std::fs::create_dir(&real).expect("mkdir real");
-    std::os::unix::fs::symlink(&real, &link).expect("symlink");
-    let (code, err) = leak_check_in(&real, &link, "mkdir \"$TMPDIR/rb-test-behind-a-link\"");
-    assert_eq!(code, Some(3), "{err}");
-    assert!(err.contains("rb-test-behind-a-link"), "{err}");
-
-    // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
-    // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.
-    let (code, err) = leak_check(&tmp, "sleep 600 >/dev/null 2>&1 & exit 0");
-    assert_eq!(code, Some(3), "{err}");
-    assert!(err.contains("sleep 600"), "{err}");
 }

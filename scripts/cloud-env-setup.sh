@@ -163,7 +163,7 @@ low_disk() {
     { echo "$marker"; scripts/ci/ci-setup.sh host cargo-config; } >"$config" || return 1
     echo "low-disk settings in $config"
   else
-    # Not ours: don't merge into someone's config. RB_LOW_DISK=1 still applies to scripts/check.sh.
+    # Not ours: don't merge into someone's config. RB_LOW_DISK=1 still applies to `make gates`.
     echo "$config exists; add these to it yourself:" >&2
     scripts/ci/ci-setup.sh host cargo-config >&2
   fi

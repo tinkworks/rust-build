@@ -1,5 +1,5 @@
 # Which checks a change to a path needs: the path rules rb-classify (src/rules.rs) reads for the
-# per-job input sets and the read audit. CI and scripts/prepush.sh use ci-verdict.toml.
+# per-job input sets and the read audit. CI and `one-unit prepush` use ci-verdict.toml.
 #
 # One rule a line: a pattern, then the checks a path it matches needs, separated by spaces. `-`
 # alone means none. `#` starts a comment, also after a rule (strip markers go there: docs/strip.md).
@@ -23,7 +23,6 @@
 #   desktop  locally: fmt, clippy and the tests of the second workspace, and unsafe
 #   web      locally: the web checks
 #   unsafe   locally: the unsafe-boundary check
-#   prepush  locally: the gate's own tests
 #
 # Rules that read a file stay in code (rules.rs): a `.rs` file with loom tests reruns loom, a
 # manifest with the loom dev-dependency too, any source of a crate with Kani harnesses that
@@ -38,8 +37,8 @@
 .github/workflows/release.yml   rust release
 ci/tools.txt                    rust release tla loom kani
 ci/tools.sha256                 rust tla
-ci/paths.txt                    rust release prepush
-ci-verdict.toml                 rust release prepush
+ci/paths.txt                    rust release
+ci-verdict.toml                 rust release
 scripts/verify.sh               rust tla loom kani
 
 # Manifests: every Cargo.toml is Rust (a separate workspace's too).
@@ -71,7 +70,6 @@ deny.toml                       rust deny
 
 # Scripts a Rust job runs, or a test reads.
 scripts/release/*               rust release
-scripts/leak-check.sh           rust release
 scripts/ci/release-filter.sh    rust release
 scripts/ci/verdict.sh           rust
 scripts/ci/ci-setup.sh          rust
@@ -85,11 +83,7 @@ scripts/cloud-env-setup.sh      rust
 scripts/ci/stale-base.py        rust
 
 # What no Rust job runs or reads. `static` lints every script and runs their tests.
-scripts/prepush.sh              prepush
-scripts/prepush.test.sh         prepush
-scripts/install-hooks.sh        prepush
 scripts/*                       -
-.githooks/*                     prepush
 repo-rules.toml                 unsafe
 .github/workflows/bazel.yml     - # strip:bazel
 .github/workflows/*             -

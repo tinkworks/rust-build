@@ -83,7 +83,6 @@ const { rust } = await plan({
         "scripts/ci/vm-tools.sh",
         "scripts/cloud-env-setup.sh",
         "scripts/cross-clippy.sh",
-        "scripts/leak-check.sh",
         "scripts/release/**",
         "scripts/stub-cc.sh",
         "scripts/verify.sh",
