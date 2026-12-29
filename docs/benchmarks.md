@@ -20,6 +20,7 @@ CI machine says so in its machine column.
 | `vm-4` | Lima VM limited to 4 vCPU and 16 GiB RAM on an Apple M3 Max laptop: Ubuntu 24.04 arm64, rustc 1.99.1, lld. Shaped like a GitHub-hosted runner, but with faster cores of another architecture: the same CI-warm `test` command takes 5.10 s here (U10) and about 8.5 s on `gha` (compile plus tests, C5). Three VMs ran at once, and unrelated CI jobs shared the host. |
 | `vm-8` | A VM of the pull request pool (`ci/vm/lima.yaml`): 8 vCPU and 12 GiB RAM on an Apple M3 Max laptop, Ubuntu 24.04 arm64, rustc 1.99.1. Other builds shared the host: its load average was 24–25 or more on 16 CPUs. |
 | `cloud-4c` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.80 GHz, 15 GiB RAM, Linux 6.18, rustc 1.100.1. A shared host. |
+| `m3max-shared` | Apple M3 Max (16 CPUs), 128 GiB RAM, macOS 27.3.1, rustc 1.100.1. A shared machine, not a quiet one: load average 92–99 from other builds during these runs. |
 
 ## Build loop
 
@@ -220,16 +221,16 @@ the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#c
 ## Formal checks
 
 The examples in [verification.md](verification.md), through `scripts/verify.sh`, timed with bash
-`time` (real), 3 runs each, after Kani 0.68.0 and the pinned tla2tools.jar were installed. Load
-average 1.1–2.7 during the runs.
+`time` (real), 3 runs each. V1 and V2: the pinned tlala already downloaded to `target/tools`. V3 and V4:
+after Kani 0.68.0 was installed, load average 1.1–2.7.
 
-V1 and V2 are TLC alone: they are from before `verify.sh` ran tlala after it on each config, so the same commands
-now take tlala's time too.
+Before tlala took TLC's place, V1 and V2 timed TLC, JVM start included: 1.22 s and 3.39 s on `cloud-4`,
+2026-12-12, another machine.
 
 | Row | Measure | Value | Runs (range) | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
-| V1 | TLC, `JobLease.cfg` (safety, 9,894 distinct states), JVM start included | 1.22 s | 3 (1.19–1.22 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla` |
-| V2 | TLC, all three `JobLease` configs, liveness included | 3.39 s | 3 (3.28–3.42 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla-all` |
+| V1 | `tlala check`, `JobLease.cfg` (safety, 9,894 distinct states) | 0.070 s | 3 (0.067–0.076 s) | 2026-12-29 | `m3max-shared` | `time scripts/verify.sh tla` |
+| V2 | `tlala check`, all three `JobLease` configs, liveness included | 0.098 s | 3 (0.096–0.099 s) | 2026-12-29 | `m3max-shared` | `time scripts/verify.sh tla-all` |
 | V3 | loom, `rb_core::quota`'s 3 model tests: built · from an empty `target/loom` (crates downloaded) | 0.65 · 9.69 s | 3 each (0.63–1.04 · 9.56–9.78 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh loom`; cold with `rm -rf target/loom` first |
 | V4 | Kani, `rb-tunnel`'s harness: built · from an empty `target/kani` | 1.57 · 16.9 s | 3 each (1.51–1.69 · 16.6–17.2 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh kani rb-tunnel`; cold with `rm -rf target/kani` first |
 
