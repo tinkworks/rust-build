@@ -59,14 +59,15 @@ warn() {
 
 # tlala (https://github.com/tinkworks/tlala) on a config that TLC just checked with exit status $3 and the log $4:
 # the same status, and after a pass the same number of distinct states? TLC decides. A difference, a spec that tlala
-# refuses or a failed download is a warning and never fails the check.
+# refuses, a run over 30 s or a failed download is a warning and never fails the check. Without `timeout` (stock macOS)
+# nothing is compared. In the foreground tlala stays in this process group, so what stops the check stops it too.
 beside() {
-  local cfg=$1 spec=$2 want=$3 log=$4 base out bin status=0 limit=() tlc_states states
+  local cfg=$1 spec=$2 want=$3 log=$4 base out bin status=0 tlc_states states
   base=$(basename "$cfg" .cfg)
   out="target/tlc/$base.tlala.log"
+  command -v timeout >/dev/null || { warn "$cfg not compared: no timeout command"; return 0; }
   bin=$(scripts/ci/pinned-binary.sh tinkworks/tlala) || { warn "$cfg not compared: no tlala"; return 0; }
-  command -v timeout >/dev/null && limit=(timeout 120)
-  "${limit[@]+"${limit[@]}"}" "$bin" check "$spec" --config "$cfg" >"$out" 2>&1 || status=$?
+  timeout --foreground -k 5 30 "$bin" check "$spec" --config "$cfg" >"$out" 2>&1 || status=$?
   tlc_states=$(distinct "$log")
   states=$(distinct "$out")
   if [[ "$status" == "$want" && ("$want" != 0 || (-n "$states" && "$states" == "$tlc_states")) ]]; then
@@ -74,7 +75,8 @@ beside() {
     return 0
   fi
   warn "$cfg: exit $status, ${states:-no} distinct states; TLC: exit $want, ${tlc_states:-no} distinct states"
-  tail -n 40 "$out"
+  # Marked, so that no line of it is a workflow command.
+  tail -n 40 "$out" | sed 's/^/  | /'
 }
 
 # The number of distinct states in the last count that a log of TLC or tlala has.
