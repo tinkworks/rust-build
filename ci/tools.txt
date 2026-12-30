@@ -32,7 +32,7 @@ cargo-fuzz             0.13.2
 bun                    1.4.5     -
 # strip:web end
 tlala                  0.1.7     -
-kani-verifier          0.68.0    -
+kani-verifier          0.69.0    -
 lock-rules             0.5.5     -
 one-unit               0.3.1     -
 release-plan           0.5.0     -
