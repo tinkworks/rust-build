@@ -39,4 +39,4 @@ release-plan           0.5.0     -
 repo-rules             0.5.3     -
 ci-setup               0.3.11    -
 ci-verdict             0.4.3     -
-nagz                   0.1.0     -
+nagz                   0.2.0     -

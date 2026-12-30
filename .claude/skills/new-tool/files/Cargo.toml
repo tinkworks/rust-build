@@ -32,6 +32,11 @@ missing_panics_doc = "allow"
 needless_pass_by_value = "allow"
 format_push_string = "allow"
 
+# nagz (advisory in CI) has most lints in preview. It exits 4 when a lint named above is at deny (`-D warnings`
+# puts it there) and went unchecked, so turn them all on.
+[package.metadata.nagz]
+preview = ["all"]
+
 [profile.dev]
 debug = "line-tables-only"
 
