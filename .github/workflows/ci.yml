@@ -160,7 +160,8 @@ jobs:
           case $code in
             0) ;;
             1) echo "::warning title=nagz::it found something in this change; this step's log has it, and names any file it couldn't check" ;;
-            *) echo "::warning title=nagz::exit $code: it couldn't check everything; this step's log says what" ;;
+            4) echo "::warning title=nagz::exit 4: it couldn't check everything; this step's log says what" ;;
+            *) echo "::warning title=nagz::exit $code: nagz failed, so count nothing as checked; this step's log says why (3: git couldn't answer)" ;;
           esac
       - name: Checks
         env:
