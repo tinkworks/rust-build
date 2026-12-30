@@ -19,9 +19,9 @@ cc3dfa7219f9f84f3dd8ca9bf72818529b8760b96aad6c8109371f40dc1107e5  lock-rules-aar
 056282acb1555c503c387c192227c423ead112961256126f21993bba84dc2af1  one-unit-aarch64-apple-darwin-v0.3.1.tar.gz
 27fea01f3f11185e254cb17c909b9b43078e17f1cd77e56713e6d0867544e056  one-unit-aarch64-unknown-linux-musl-v0.3.1.tar.gz
 c4721afd1a0a9f0e562f2c7fe9dde9ce65fe4f3415fe2383314a322dee507eae  one-unit-x86_64-unknown-linux-musl-v0.3.1.tar.gz
-894610410996a1aa8deb18605d3ab3590d19299d0f71178dd03e29fc88d2395e  release-plan-x86_64-unknown-linux-musl-v0.5.0.tar.gz
-4e285430e7acff52951b9e4d6ab4a1700e59d561003f48924f0fe74ddfa2e9a7  release-plan-aarch64-unknown-linux-musl-v0.5.0.tar.gz
-adfd4652e852ccdf17d4e26883aecefc2c2538c8c30b2360a2f894be9f0e86b9  release-plan-aarch64-apple-darwin-v0.5.0.tar.gz
+2f17ff39b38e5bd6d6623a108f16b365ecd78d84c4fc64ba0075b5813e6f4682  release-plan-x86_64-unknown-linux-musl-v0.5.1.tar.gz
+312cf5e97e0eec94f2dc33d683cc215e91c28f3dff06d36dab72913d673dcc7b  release-plan-aarch64-unknown-linux-musl-v0.5.1.tar.gz
+a01391455f3db153efbeb2f6e3e94ec13a9c74235c396d68d9098a9e34272c2f  release-plan-aarch64-apple-darwin-v0.5.1.tar.gz
 4cfcc02942f913c8d62bbe9cfc3e278382bed7c05fd35242aa69779ff475ea2c  repo-rules-x86_64-unknown-linux-musl-v0.5.3.tar.gz
 70db4673fcc6a7fa25d291b06621fddec0375ba0f6d36ccec3864e8270e92f25  repo-rules-aarch64-unknown-linux-musl-v0.5.3.tar.gz
 ba1dd737e81e22209108e454285296a3695eb32a5af6b98cf659e88c19852a3a  repo-rules-aarch64-apple-darwin-v0.5.3.tar.gz
