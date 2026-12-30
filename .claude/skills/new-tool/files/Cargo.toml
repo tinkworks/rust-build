@@ -32,17 +32,10 @@ missing_panics_doc = "allow"
 needless_pass_by_value = "allow"
 format_push_string = "allow"
 
-# nagz (advisory in CI) has these in preview. It exits 4 when a lint at deny (`-D warnings` puts them there)
-# went unchecked, so turn on each one that is named above.
+# nagz (advisory in CI) has most lints in preview. It exits 4 when a lint named above is at deny (`-D warnings`
+# puts it there) and went unchecked, so turn them all on.
 [package.metadata.nagz]
-preview = [
-    "clippy::allow_attributes",
-    "clippy::allow_attributes_without_reason",
-    "clippy::dbg_macro",
-    "clippy::todo",
-    "clippy::unwrap_used",
-    "unsafe_code",
-]
+preview = ["all"]
 
 [profile.dev]
 debug = "line-tables-only"
