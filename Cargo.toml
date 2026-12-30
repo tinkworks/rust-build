@@ -189,6 +189,15 @@ struct_excessive_bools = "allow"
 format_push_string = "allow"
 format_collect = "allow"
 
+# nagz (advisory in CI) has most lints in preview. It exits 4 when a lint named above is at deny (`-D warnings`
+# puts it there) and went unchecked, so turn them all on and leave to clippy the ones it can't check.
+[workspace.metadata.nagz]
+preview = ["all"]
+off = [
+    "clippy::await_holding_lock", # needs --types
+    "clippy::multiple_unsafe_ops_per_block", # not ported
+]
+
 # ---------------------------------------------------------------------------------------------
 # Profiles tuned for the edit → check → test loop.
 # ---------------------------------------------------------------------------------------------
