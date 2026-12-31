@@ -94,16 +94,13 @@ tests. So back-end speedups (Cranelift) help the clean build and a linker helps 
   two-package project, then not on simee).
 
 The 20 failing tests are a ready conformance list for any Cranelift backend that wants to be a
-drop-in. tinkworks/brrrlift is the owner's own Cranelift backend (exploration in
-tinkworks/mek#359), public; this study didn't touch it. The
-clean-build and unwinding numbers above are the bar it starts from: 17% on a mixed workspace with
-the fallback, up to 37% without it (not alternated), and the unwinding tests as the first correctness target.
+drop-in.
 
 The cost and the decision are in the [owner decision](https://github.com/tinkworks/rust-build/issues/321).
 
 ### What failed or was missing with upstream `rustc_codegen_cranelift` on simee
 
-For tinkworks/brrrlift (exploration: tinkworks/mek#359). Upstream here is the nightly's
+Upstream here is the nightly's
 `rustc-codegen-cranelift-preview` component, 1.103.0-nightly (2026-12-18), on x86_64 Linux.
 
 - **Compile failures: none.** `cargo build --workspace --all-targets --keep-going` built all 53
